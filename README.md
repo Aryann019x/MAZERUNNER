@@ -149,6 +149,11 @@ The laptop bridge needs `flask`, `vosk` and a local [ollama](https://ollama.com/
 
 Libraries are pulled automatically by PlatformIO — no manual installs needed.
 
+## Testing
+
+See [TESTING.md](TESTING.md) for the web and serial bench checks, independent
+wheel tests, trim procedure, OTA recovery and the list of experimental ML tests.
+
 ## Status
 
 Working:
