@@ -15,6 +15,7 @@
 #include <Preferences.h>
 #include <ESPmDNS.h>
 #include <ArduinoOTA.h>
+#include <esp_system.h>
 #include <driver/i2s.h>
 
 // Local creds live in include/wifi_config.h (untracked). Empty = AP only.
@@ -243,6 +244,22 @@ const char* driveStateName() {
     case DRIVE_TURNING: return "turn";
   }
   return "?";
+}
+
+const char* resetReasonName() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "poweron";
+    case ESP_RST_EXT: return "external";
+    case ESP_RST_SW: return "software";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: return "int_wdt";
+    case ESP_RST_TASK_WDT: return "task_wdt";
+    case ESP_RST_WDT: return "wdt";
+    case ESP_RST_DEEPSLEEP: return "deepsleep";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_SDIO: return "sdio";
+    default: return "unknown";
+  }
 }
 
 // Neural page state
@@ -1857,6 +1874,8 @@ code{color:var(--accent)}
   <div><span>drive state</span><b id="d_drive">--</b></div>
   <div><span>test</span><b id="d_test">--</b></div>
   <div><span>wifi</span><b id="d_wifi">--</b></div>
+  <div><span>reset</span><b id="d_reset">--</b></div>
+  <div><span>heap</span><b id="d_heap">--</b></div>
 </div></div>
 
 <div class="pad">
@@ -1973,6 +1992,8 @@ async function poll(){
     q('d_drive').textContent=j.drive;
     q('d_test').textContent=j.wheel_test?('wheel '+j.wheel_test):(j.straight?'straight':'idle');
     q('d_wifi').textContent=j.wifi_connected?('STA '+j.rssi+' dBm'):('AP '+j.ap_ip);
+    q('d_reset').textContent=j.reset;
+    q('d_heap').textContent=j.heap+' / '+j.min_heap;
   }catch(e){
     q('dot').classList.remove('on');
     q('link').textContent='offline - robot not reachable';
@@ -2215,12 +2236,32 @@ String buildTelemetryJson() {
   j += "\"rssi\":" + String(WiFi.RSSI()) + ",";
   j += "\"wifi_status\":" + String((int)WiFi.status()) + ",";
   j += "\"wifi_connected\":" + String(WiFi.status() == WL_CONNECTED ? "true" : "false") + ",";
+  j += "\"reset\":\"" + String(resetReasonName()) + "\",";
+  j += "\"heap\":" + String(ESP.getFreeHeap()) + ",";
+  j += "\"min_heap\":" + String(ESP.getMinFreeHeap()) + ",";
   j += "\"uptime\":" + String(millis() / 1000) + "}";
   return j;
 }
 
 void handleWebSensors() {
   webServer.send(200, "application/json", buildTelemetryJson());
+}
+
+void handleWebHealth() {
+  String j = "{";
+  j += "\"uptime\":" + String(millis() / 1000);
+  j += ",\"reset\":\"" + String(resetReasonName()) + "\"";
+  j += ",\"heap\":" + String(ESP.getFreeHeap());
+  j += ",\"min_heap\":" + String(ESP.getMinFreeHeap());
+  j += ",\"wifi_connected\":" + String(WiFi.status() == WL_CONNECTED ? "true" : "false");
+  j += ",\"rssi\":" + String(WiFi.RSSI());
+  j += ",\"front_ok\":" + String(frontEchoValid ? "true" : "false");
+  j += ",\"left_ok\":" + String(distLeft != 65535 ? "true" : "false");
+  j += ",\"right_ok\":" + String(distRight != 65535 ? "true" : "false");
+  j += ",\"trim\":" + String((motorBalance - 1.0f) * 100.0f, 2);
+  j += ",\"inv\":" + String(driveInvert ? "true" : "false");
+  j += "}";
+  webServer.send(200, "application/json", j);
 }
 
 void setupWeb() {
@@ -2235,6 +2276,7 @@ void setupWeb() {
   webServer.on("/speed", handleWebSpeed);
   webServer.on("/trim", handleWebTrim);
   webServer.on("/sensors", handleWebSensors);
+  webServer.on("/health", handleWebHealth);
   webServer.on("/ask", handleWebAsk);
   webServer.on("/target", handleWebTarget);
   webServer.begin();
