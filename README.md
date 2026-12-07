@@ -110,6 +110,8 @@ The robot always starts a fallback access point:
 
 It also joins the WiFi stored in NVS (or `include/wifi_config.h` on a fresh board) and retries in the background every 20 s. Open the page from a phone or laptop to drive with the on-screen buttons, start/stop autonomous mode, set the trim, and watch the live distance and heading values. The WiFi form on the page saves a new SSID/password to NVS, so no USB is needed to switch networks.
 
+For driving, open `http://<robot-ip>/remote` on a phone. It is a dedicated RC page: one analog thumbstick (up/down = throttle, left/right = arcade steering), a speed slider, a large STOP and an AUTO start/stop button. WASD or the arrow keys work on a laptop. The stick streams `GET /rc?x=-100..100&y=-100..100`; the firmware mixes the two wheel speeds, so diagonals make an arc instead of a pivot. If the packets stop for 800 ms (screen lock, WiFi drop, browser killed) the motors are cut automatically.
+
 The page also exposes every sensor separately for bench checks: front echo in microseconds and OK/OUT, left/right ToF in millimetres with timeout flags, IMU accel and gyro axes, yaw rate, gyro bias, wheel PWM, drive state, uptime and WiFi status. The **independent wheel tests** run one motor at a time for 0.9 s (left forward/reverse, right forward/reverse, both), and the OLED names the active test. `RETRY WIFI` and `REBOOT` are on the same page, so once this firmware is installed the robot does not need a USB cable for tuning.
 
 Raw JSON is at `http://<robot-ip>/sensors`; wheel tests are `GET /test?wheel=1..4` or `/test?both=f|b`.

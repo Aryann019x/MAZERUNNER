@@ -33,6 +33,21 @@ curl http://<robot-ip>/health
 battery, the common ground, and whether the ESP32 is fed from the same pack. A
 separate 5V power bank for the ESP32 avoids brownouts during stall tests.
 
+## Remote control
+
+Open `http://<robot-ip>/remote` on a phone (or `http://mazerunner.local/remote`).
+It is one analog thumbstick plus a speed slider and a large STOP:
+
+- push up/down for throttle, left/right to arc; center is neutral
+- WASD or arrow keys work on a laptop, space or Esc stops
+- `AUTO` starts autonomous mode, the same button becomes `STOP AUTO`
+- STOP cuts manual drive and autonomous mode
+- the firmware stops the motors if `/rc` packets stop for 800 ms
+
+The page talks to `GET /rc?x=<steer>&y=<throttle>` where both are -100..100.
+`x` is positive to the right and `y` is positive forward. It is a manual
+takeover: the first non-zero packet halts autonomous mode.
+
 ## Sensor checks
 
 Cover and uncover each sensor by hand and watch its tile:
