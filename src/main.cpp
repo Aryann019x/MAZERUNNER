@@ -537,7 +537,9 @@ void loop() {
       voiceStatus = V_NOLINK; // PC script not running
     }
     if (!voiceRec) showVoicePage();
-  } else {
+  } else if (!rcActive) {
+    // Idle on the welcome page. Do not stomp on the RC ramp, which applied
+    // its PWM earlier in this same loop.
     stopMotors();
   }
   webServer.handleClient(); // control site, cheap to poll
@@ -2311,11 +2313,11 @@ void handleWebRc() {
   webHoldDir = 'S';
   wheelTestId = 0;
   straightTestActive = false;
-  if (currentPage == 3 && (x != 0 || y != 0)) {
-    // A real stick input is a manual takeover. A bare zero packet (page hidden,
+  if (x != 0 || y != 0) {
+    // Real stick input is a manual takeover. A bare zero packet (page hidden,
     // screen locked) is not, so an autonomous run can continue unattended.
-    autoState = AUTO_HALT;
-    currentPage = 0;
+    if (currentPage == 3) autoState = AUTO_HALT;
+    currentPage = 0; // stop the page handlers from running stopMotors()
   }
 
   if (x == 0 && y == 0) {
