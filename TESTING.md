@@ -36,19 +36,26 @@ separate 5V power bank for the ESP32 avoids brownouts during stall tests.
 ## Remote control
 
 Open `http://<robot-ip>/remote` on a phone (or `http://mazerunner.local/remote`).
-It is a two-thumb button layout plus a speed slider and a large STOP:
+It is a full-screen controller with a speed strip and a large STOP:
 
-- LEFT/RIGHT on the left side, FORWARD/REVERSE on the right
+- throttle stacked on the left, LEFT/RIGHT side by side on the right
 - hold any two buttons at once, e.g. FORWARD + LEFT, to drive an arc
 - WASD or arrow keys work on a laptop, space or Esc stops
 - `AUTO` starts autonomous mode, the same button becomes `STOP AUTO`
 - STOP cuts manual drive and autonomous mode
-- the firmware ramps the PWM (~160 ms to full speed) for smooth starts
-- the firmware stops the motors if `/rc` packets stop for 800 ms
+- `SPD` opens the speed slider
+- the gear opens all settings: speed, steering, ramp, watchdog, trim,
+  direction, wheel tests, auto speeds/distances, WiFi, reboot
 
 The page talks to `GET /rc?x=<steer>&y=<throttle>` where both are -100..100.
 `x` is positive to the right and `y` is positive forward. It is a manual
 takeover: the first non-zero packet halts autonomous mode.
+
+For a phone app you can keep: open the settings sheet and tap `DOWNLOAD APP
+FILE` (or `http://<robot-ip>/app`). Save the HTML file on the phone. It opens
+offline, connects to the robot over WiFi, remembers the address, and has the
+same controls and settings. It is a single file, so it also works when the
+robot is on its fallback AP (`192.168.4.1`).
 
 ## Sensor checks
 

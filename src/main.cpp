@@ -155,11 +155,13 @@ int webSpeed = 130; // 0..255, manual drive speed
 char webHoldDir = 'S'; // F/B/L/R while a page button is held, S = stopped
 unsigned long webHoldLast = 0;
 bool rcActive = false; // analog /rc stream is driving the wheels
-unsigned long rcLast = 0; // last /rc packet, 800 ms watchdog
+unsigned long rcLast = 0; // last /rc packet, watchdog below
 int rcTargetL = 0, rcTargetR = 0; // mixed wheel PWM requested by /rc
 int rcOutL = 0, rcOutR = 0;       // ramped PWM actually applied
 unsigned long rcApplyAt = 0;
-const int RC_RAMP_PWM_PER_SEC = 800; // full stick in ~160 ms
+int rcRampPwmPerSec = 800;  // full stick in ~160 ms
+int rcSteerPct = 65;        // how much of the throttle a full turn steals
+unsigned long rcWatchdogMs = 800;
 bool otaReady = false;
 bool netServicesStarted = false;
 unsigned long wifiRetryAt = 0;
@@ -448,7 +450,7 @@ void rcApply() {
   float dt = (now - rcApplyAt) / 1000.0f;
   rcApplyAt = now;
   if (dt > 0.1f) dt = 0.1f;
-  int step = (int)(RC_RAMP_PWM_PER_SEC * dt);
+  int step = (int)(rcRampPwmPerSec * dt);
   if (step < 1) step = 1;
   rcOutL += constrain(rcTargetL - rcOutL, -step, step);
   rcOutR += constrain(rcTargetR - rcOutR, -step, step);
@@ -483,7 +485,7 @@ void loop() {
   prevBtn1 = btn1;
   prevBtn2 = btn2;
 
-  if (rcActive && millis() - rcLast > 800) {
+  if (rcActive && millis() - rcLast > rcWatchdogMs) {
     // The remote page stopped sending (screen locked, WiFi drop, browser
     // killed). Coasting for more than a moment is how robots hit walls.
     rcActive = false;
@@ -1011,13 +1013,15 @@ unsigned long autoStuckSince = 0;
 unsigned long autoTurnWindowStart = 0;
 int autoTurnCount = 0;
 
-const int AUTO_SPEED = 125;        // forward PWM, above the motors' dead zone
-const int AUTO_BACK_SPEED = 110;
-const int AUTO_TURN_SPEED = 90;
-const float AUTO_FRONT_STOP_CM = 9.0f;
-const float AUTO_FRONT_PANIC_CM = 5.5f;
+// Live-tunable from the app settings sheet and saved in NVS.
+int autoSpeedPwm = 125;        // forward PWM, above the motors' dead zone
+int autoBackPwm = 110;
+int autoTurnPwm = 90;
+float autoFrontStopCm = 9.0f;
+float autoFrontPanicCm = 5.5f;
+float autoTurnDeg = 88.0f;
+int autoSideRoomMm = 55;       // clearance that means a real side room
 const float AUTO_TURN_CLEAR_CM = 4.0f; // below this after a spin = real collision
-const int AUTO_SIDE_ROOM_MM = 55;  // clearance that means a real side room
 const unsigned long AUTO_BACK_MAX_MS = 3200;
 const unsigned long AUTO_WAIT_MS = 900;
 const unsigned long AUTO_BACK_ROOM_SETTLE_MS = 900;
@@ -1129,7 +1133,7 @@ void startAutoTurn(bool ccw) {
   }
   stopMotors();
   autoTurnCcw = ccw;
-  startTurn(ccw, AUTO_TURN_SPEED, 88.0f); // brake/coast finishes the last couple of degrees
+  startTurn(ccw, autoTurnPwm, autoTurnDeg); // brake/coast finishes the last couple of degrees
   autoState = AUTO_TURN;
   autoStateStart = millis();
 }
@@ -1182,7 +1186,7 @@ void ultrasonicHybridDrive() {
     // 7.5 cm from a freshly turned nose is normal, so only treat it as a
     // collision when it is closer than the chassis can recover from.
     readUltrasonic();
-    if (distanceFront > 0 && distanceFront < AUTO_TURN_CLEAR_CM) {
+    if (distanceFront > 0 && distanceFront < AUTO_TURN_CLEAR_CM) { // fixed collision floor
       stopMotors();
       autoState = AUTO_BACK;
       autoStateStart = millis();
@@ -1205,9 +1209,9 @@ void ultrasonicHybridDrive() {
   readUltrasonic();
 
   bool frontKnown = (distanceFront > 0);
-  bool frontClose = (frontKnown && distanceFront < AUTO_FRONT_STOP_CM);
-  bool leftRoom  = (distLeft  != 65535 && distLeft  > AUTO_SIDE_ROOM_MM);
-  bool rightRoom = (distRight != 65535 && distRight > AUTO_SIDE_ROOM_MM);
+  bool frontClose = (frontKnown && distanceFront < autoFrontStopCm);
+  bool leftRoom  = (distLeft  != 65535 && distLeft  > autoSideRoomMm);
+  bool rightRoom = (distRight != 65535 && distRight > autoSideRoomMm);
 
   // A dead or unplugged HC-SR04 would otherwise look like "wide open" and the
   // robot would drive into the first wall it met. The maze is never 1.7 m
@@ -1254,7 +1258,7 @@ void ultrasonicHybridDrive() {
         frontObstacleStreak = 0;
       }
 
-      if (frontObstacleStreak >= 2 || (frontKnown && distanceFront < AUTO_FRONT_PANIC_CM)) {
+      if (frontObstacleStreak >= 2 || (frontKnown && distanceFront < autoFrontPanicCm)) {
         stopMotors();
         // The nose is already close to the wall, so a 90 degree sweep from
         // here drags a front corner through it even when a side room is
@@ -1295,10 +1299,10 @@ void ultrasonicHybridDrive() {
       }
       // Short soft start: the first PWM step is what breaks traction and
       // starts the old sideways lurch. Ramp 90 -> 125 over 300 ms.
-      int base = AUTO_SPEED;
+      int base = autoSpeedPwm;
       unsigned long runFor = millis() - autoCruiseStart;
       if (runFor < AUTO_SOFT_START_MS) {
-        base = 90 + (AUTO_SPEED - 90) * (int)runFor / (int)AUTO_SOFT_START_MS;
+        base = 90 + (autoSpeedPwm - 90) * (int)runFor / (int)AUTO_SOFT_START_MS;
       }
       int l = constrain(base - steer, 50, 150);
       int r = constrain(base + steer, 50, 150);
@@ -1307,7 +1311,7 @@ void ultrasonicHybridDrive() {
     }
 
     case AUTO_BACK: {
-      moveBackward(AUTO_BACK_SPEED, AUTO_BACK_SPEED);
+      moveBackward(autoBackPwm, autoBackPwm);
       unsigned long elapsed = millis() - autoStateStart;
 
       if (!autoBackSawRoom && elapsed > 150 && (leftRoom || rightRoom)) {
@@ -1423,10 +1427,66 @@ void loadMotorBalance() {
   prefs.begin("maze", false);
   motorBalance = prefs.isKey("balance") ? prefs.getFloat("balance", 1.0f) : 1.0f;
   driveInvert = prefs.isKey("invert") ? prefs.getBool("invert", false) : true;
+  webSpeed = prefs.getInt("speed", webSpeed);
+  rcSteerPct = prefs.getInt("steer", rcSteerPct);
+  rcRampPwmPerSec = prefs.getInt("ramp", rcRampPwmPerSec);
+  rcWatchdogMs = prefs.getInt("wdog", rcWatchdogMs);
+  autoSpeedPwm = prefs.getInt("aspd", autoSpeedPwm);
+  autoBackPwm = prefs.getInt("abck", autoBackPwm);
+  autoTurnPwm = prefs.getInt("atrn", autoTurnPwm);
+  autoFrontStopCm = prefs.getFloat("astp", autoFrontStopCm);
+  autoSideRoomMm = prefs.getInt("asid", autoSideRoomMm);
+  autoTurnDeg = prefs.getFloat("atdg", autoTurnDeg);
   prefs.end();
   motorBalance = constrain(motorBalance, 0.50f, 1.60f);
+  webSpeed = constrain(webSpeed, 0, 255);
+  rcSteerPct = constrain(rcSteerPct, 0, 100);
+  rcRampPwmPerSec = constrain(rcRampPwmPerSec, 100, 4000);
+  rcWatchdogMs = constrain(rcWatchdogMs, 300, 5000);
+  autoSpeedPwm = constrain(autoSpeedPwm, 70, 200);
+  autoBackPwm = constrain(autoBackPwm, 70, 200);
+  autoTurnPwm = constrain(autoTurnPwm, 60, 160);
+  autoFrontStopCm = constrain(autoFrontStopCm, 5.0f, 40.0f);
+  autoSideRoomMm = constrain(autoSideRoomMm, 30, 300);
+  autoTurnDeg = constrain(autoTurnDeg, 45.0f, 180.0f);
   Serial.printf("motor balance: %.3f\n", motorBalance);
   Serial.printf("drive invert: %s\n", driveInvert ? "on" : "off");
+}
+
+// One NVS write for every tunable, used by the /config endpoint.
+void saveTuning() {
+  prefs.begin("maze", false);
+  prefs.putInt("speed", webSpeed);
+  prefs.putFloat("balance", motorBalance);
+  prefs.putBool("invert", driveInvert);
+  prefs.putInt("steer", rcSteerPct);
+  prefs.putInt("ramp", rcRampPwmPerSec);
+  prefs.putInt("wdog", (int)rcWatchdogMs);
+  prefs.putInt("aspd", autoSpeedPwm);
+  prefs.putInt("abck", autoBackPwm);
+  prefs.putInt("atrn", autoTurnPwm);
+  prefs.putFloat("astp", autoFrontStopCm);
+  prefs.putInt("asid", autoSideRoomMm);
+  prefs.putFloat("atdg", autoTurnDeg);
+  prefs.end();
+  balanceDirty = false;
+  lastBalanceSave = millis();
+}
+
+void resetTuning() {
+  webSpeed = 130;
+  motorBalance = 1.0f;
+  driveInvert = true;
+  rcSteerPct = 65;
+  rcRampPwmPerSec = 800;
+  rcWatchdogMs = 800;
+  autoSpeedPwm = 125;
+  autoBackPwm = 110;
+  autoTurnPwm = 90;
+  autoFrontStopCm = 9.0f;
+  autoSideRoomMm = 55;
+  autoTurnDeg = 88.0f;
+  saveTuning();
 }
 
 void saveDriveInvert() {
@@ -1863,6 +1923,9 @@ String escHtml(const String& s) {
 static const char HTML_PAGE[] PROGMEM = R"HTML(<!doctype html>
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="theme-color" content="#05080b">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
 <title>MazeRunner</title>
 <style>
 :root{--bg:#0b0f14;--card:#151c24;--line:#27313d;--fg:#e7edf3;--dim:#8fa0b3;--accent:#4cc2ff;--go:#2ecc71;--stop:#ff5252}
@@ -1900,7 +1963,8 @@ code{color:var(--accent)}
 </style></head><body>
 <h1>MAZERUNNER</h1>
 <div id="status"><span id="dot"></span><span id="link">connecting...</span></div>
-<a class="rcbtn" href="/remote">OPEN REMOTE &#9654;<span>two-thumb &#183; keyboard &#183; auto</span></a>
+<a class="rcbtn" href="/remote">OPEN REMOTE &#9654;<span>full screen &#183; settings &#183; auto</span></a>
+<a class="rcbtn" href="/app" download>GET APP FILE &#8681;<span>save once &#183; works offline</span></a>
 
 <div class="grid">
   <div class="tile"><div class="k">FRONT</div><div><span class="v" id="front">--</span><span class="u"> cm</span></div></div>
@@ -2055,130 +2119,353 @@ setInterval(poll,300);poll();
 </script>
 </body></html>)HTML";
 
-// Phone-first remote: two-thumb button layout (LEFT/RIGHT on one side,
-// FORWARD/REVERSE on the other) so two directions can be held at once for an
-// arc. It streams /rc packets several times a second, and the firmware ramps
-// the PWM toward the requested speed. The motors stop 800 ms after the last
-// packet if the page vanishes.
+// Phone-first RC app: full-screen two-thumb layout (throttle stacked on one
+// side, LEFT/RIGHT in one row on the other), a settings sheet for every drive
+// and autonomy tunable, and an installable/downloadable mode. It streams /rc
+// packets; the firmware ramps the PWM and stops the motors after the dead-man
+// timeout if the page vanishes.
 static const char HTML_REMOTE[] PROGMEM = R"RC(<!doctype html>
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#070b0e">
+<meta name="theme-color" content="#05080b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MazeRunner">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon.svg">
 <title>MazeRunner RC</title>
 <style>
-:root{--bg:#070b0e;--panel:#0e161d;--line:#22313c;--fg:#eaf3f8;--dim:#7e93a4;--accent:#37d2ff;--go:#39e08a;--stop:#ff4d4d;--rev:#ffb454}
+:root{--bg:#05080b;--panel:#0c151d;--line:#1f2e39;--fg:#eaf3f8;--dim:#7c93a5;--accent:#37d2ff;--go:#39e08a;--stop:#ff4d4d;--rev:#ffb454}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;height:100dvh}
-body{margin:0;background:radial-gradient(circle at 50% 24%,#101c25 0,#070b0e 66%);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden;display:flex;flex-direction:column;padding:calc(8px + env(safe-area-inset-top)) 12px calc(8px + env(safe-area-inset-bottom))}
-header{display:flex;align-items:center;gap:10px;height:32px;flex:0 0 auto}
-a.back{display:grid;place-items:center;width:30px;height:30px;border:1px solid var(--line);border-radius:9px;color:var(--dim);text-decoration:none;font-size:19px;line-height:1;background:var(--panel)}
-.brand{font-size:13px;letter-spacing:.22em;font-weight:700;white-space:nowrap}
-.brand b{color:var(--accent);font-weight:700}
-.brand em{font-style:normal;color:var(--dim);font-size:10px;letter-spacing:.14em;margin-left:6px;border:1px solid var(--line);border-radius:5px;padding:2px 5px;vertical-align:1px}
-.link{margin-left:auto;font-size:10px;letter-spacing:.07em;color:var(--dim);text-align:right;line-height:1.2;white-space:nowrap}
-#dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff5252;margin-right:5px;vertical-align:1px}
-#dot.on{background:var(--go);box-shadow:0 0 8px var(--go)}
-.dash{display:grid;grid-template-columns:repeat(4,1fr);background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:7px;flex:0 0 auto}
-.dash>div{padding:5px 10px;border-left:1px solid #1c2833;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+button,input{font-family:inherit}
+button{cursor:pointer;touch-action:none}
+.app{position:fixed;inset:0;display:flex;flex-direction:column;gap:6px;padding:calc(6px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));background:radial-gradient(circle at 50% 18%,#0e1a23 0,#05080b 68%)}
+header{flex:0 0 auto;height:42px;display:flex;align-items:center;gap:8px;min-width:0}
+.iconbtn{flex:0 0 auto;display:grid;place-items:center;width:36px;height:36px;border-radius:11px;border:1px solid var(--line);background:var(--panel);color:var(--dim);text-decoration:none;font-size:20px;line-height:1;padding:0}
+.iconbtn:active{filter:brightness(1.4)}
+.brand{font-size:13px;font-weight:800;letter-spacing:.18em;white-space:nowrap;min-width:0}
+.brand b{color:var(--accent);font-weight:800}
+.brand em{font-style:normal;font-size:9px;letter-spacing:.12em;color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:2px 5px;margin-left:6px;vertical-align:2px}
+.link{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:10px;letter-spacing:.05em;color:var(--dim);white-space:nowrap;min-width:0;overflow:hidden}
+#dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:#ff5252}
+#dot.on{background:var(--go);box-shadow:0 0 9px var(--go)}
+.dash{flex:0 0 auto;display:grid;grid-template-columns:repeat(4,1fr);background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.dash>div{padding:5px 9px;border-left:1px solid #17232d;min-width:0}
 .dash>div:first-child{border-left:0}
-.dash span{display:block;font-size:8px;letter-spacing:.14em;color:var(--dim);white-space:nowrap}
-.dash b{font-size:14px;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
+.dash span{display:block;font-size:8px;letter-spacing:.13em;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dash b{font-size:15px;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
 .dash i{font-style:normal;font-size:9px;color:var(--dim);margin-left:1px}
-.speed{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:4px 11px;flex:0 0 auto;margin:6px 0 0}
-.speed span{font-size:9px;letter-spacing:.16em;color:var(--dim)}
-.speed b{width:34px;text-align:right;font-variant-numeric:tabular-nums;font-size:13px}
-input[type=range]{flex:1;accent-color:var(--accent);height:26px;background:transparent;margin:0}
-main{flex:1;display:grid;grid-template-columns:1fr 1.3fr;gap:11px;min-height:0;padding:10px 0 9px}
-.rocker{position:relative;display:grid;min-height:0;border:1px solid #263843;border-radius:22px;overflow:hidden;background:#0b1319;box-shadow:inset 0 2px 14px #000a,0 12px 26px #0006}
+.speedrow{flex:0 0 auto;display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:3px 11px;height:38px}
+.speedrow span{font-size:9px;letter-spacing:.14em;color:var(--dim);white-space:nowrap}
+.speedrow b{width:32px;text-align:right;font-variant-numeric:tabular-nums;font-size:13px}
+input[type=range]{flex:1;min-width:0;accent-color:var(--accent);height:26px;background:transparent;margin:0}
+main{flex:1 1 0;min-height:0;display:grid;gap:8px}
+@media (orientation:landscape){main{grid-template-columns:1fr 1.28fr}}
+@media (orientation:portrait){main{grid-template-rows:1.12fr .88fr}}
+.rocker{display:grid;gap:8px;min-width:0;min-height:0}
 .rocker.v{grid-template-rows:1fr 1fr}
 .rocker.h{grid-template-columns:1fr 1fr}
-.rocker button{position:relative;border:0;border-radius:0;background:transparent;color:#cfe0ea;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:0;touch-action:none;cursor:pointer;transition:background .09s,box-shadow .09s,color .09s}
-.rocker.v button+button{border-top:1px solid #1d2a34}
-.rocker.h button+button{border-left:1px solid #1d2a34}
-.rocker svg{width:clamp(32px,6.8vh,54px);height:clamp(32px,6.8vh,54px);stroke:currentColor;stroke-width:2.3;fill:none;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 2px 6px #000a);transition:filter .09s,transform .09s}
-.rocker .lbl{font-size:10px;letter-spacing:.2em;color:var(--dim);transition:color .09s}
-.rocker .dn{transform:rotate(180deg)}
-.rocker .lf{transform:rotate(-90deg)}
-.rocker .rt{transform:rotate(90deg)}
-.rocker button:active{filter:brightness(1.3)}
-.rocker button.pressed{color:#fff;box-shadow:inset 0 0 34px #37d2ff55}
-.rocker button.pressed .lbl{color:#c9f3ff}
-.rocker button.pressed svg{transform:scale(1.08)}
-.rocker .fwd.pressed{background:radial-gradient(circle at 50% 42%,#174a31,#0b2118 78%);box-shadow:inset 0 0 34px #39e08a55}
-.rocker .rev.pressed{background:radial-gradient(circle at 50% 58%,#4a3417,#21180b 78%);box-shadow:inset 0 0 34px #ffb45455}
-.rocker .left.pressed{background:radial-gradient(circle at 42% 50%,#123b4c,#0b1e26 78%)}
-.rocker .right.pressed{background:radial-gradient(circle at 58% 50%,#123b4c,#0b1e26 78%)}
-.rocker .fwd.pressed .lbl{color:#a9f5c9}
-.rocker .rev.pressed .lbl{color:#ffd9a0}
-.actions{display:grid;grid-template-columns:2.2fr 1fr;gap:10px;flex:0 0 auto;height:clamp(56px,11.5vh,86px)}
-.actions button{border-radius:16px;border:1px solid var(--line);font-family:system-ui,"Segoe UI",Roboto,sans-serif;font-weight:700;touch-action:none;cursor:pointer;transition:filter .09s,box-shadow .09s}
-.actions button:active{filter:brightness(1.25);transform:translateY(1px)}
-.stop{background:linear-gradient(#41161a,#241013);border-color:#823035;color:#ffaaaa;font-size:clamp(18px,3.4vh,26px);letter-spacing:.2em;box-shadow:inset 0 1px 0 #ffffff12,0 8px 22px #0006}
-.stop:active{box-shadow:0 0 26px #ff4d4d44}
-.auto{background:linear-gradient(#102a1d,#0b1a13);border-color:#285f3d;color:#8af3b7;font-size:clamp(11px,1.9vh,14px);letter-spacing:.1em}
-.auto.on{background:linear-gradient(#3f2810,#22170a);border-color:#835428;color:#ffc98c}
-.hint{text-align:center;font-size:9px;letter-spacing:.15em;color:#546a7a;flex:0 0 auto;padding-top:6px;transition:opacity .15s}
-@media (orientation:landscape){
-  header{height:26px}
-  .dash{margin-top:4px}
-  .dash>div{padding:3px 10px}
-  .speed{margin-top:4px;padding:2px 11px}
-  main{padding:7px 0}
-  .actions{height:clamp(50px,12vh,72px)}
-  .hint{padding-top:3px}
+.pad{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;padding:0;border:1px solid #24343f;border-radius:20px;overflow:hidden;color:#b9cdd9;background:linear-gradient(180deg,#101c25,#0a1218);box-shadow:inset 0 1px 0 #ffffff0d,0 6px 16px #0006;transition:background .08s,color .08s,box-shadow .08s,border-color .08s}
+.pad svg{width:clamp(30px,9.5vmin,64px);height:clamp(30px,9.5vmin,64px);stroke:currentColor;stroke-width:2.6;fill:none;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 3px 6px #000a);transition:transform .08s}
+.pad .tag{position:absolute;left:0;right:0;bottom:7px;text-align:center;font-size:clamp(8px,1.6vmin,11px);letter-spacing:.2em;color:#6f8595;pointer-events:none;white-space:nowrap;transition:color .08s}
+.pad:active{filter:brightness(1.25)}
+.pad.pressed svg{transform:scale(1.09)}
+.pad.pressed .tag{color:#e8f8ff}
+#fwd{background:linear-gradient(180deg,#123a29,#091d14);border-color:#1d5a3c;color:#7deeb0}
+#fwd.pressed{background:radial-gradient(circle at 50% 45%,#1f8a54,#0b2c1c 80%);color:#fff;box-shadow:inset 0 0 44px #39e08a66,0 0 24px #39e08a33}
+#rev{background:linear-gradient(180deg,#3a2a12,#1b1308);border-color:#6b4a1e;color:#ffcb84}
+#rev.pressed{background:radial-gradient(circle at 50% 55%,#8a5a1f,#2c1c0b 80%);color:#fff;box-shadow:inset 0 0 44px #ffb45466,0 0 24px #ffb45433}
+#left{background:linear-gradient(180deg,#0f3140,#081821);border-color:#1d5368;color:#80d9f5}
+#left.pressed{background:radial-gradient(circle at 42% 50%,#17728f,#0a2430 80%);color:#fff;box-shadow:inset 0 0 44px #37d2ff66,0 0 24px #37d2ff33}
+#right{background:linear-gradient(180deg,#0f3140,#081821);border-color:#1d5368;color:#80d9f5}
+#right.pressed{background:radial-gradient(circle at 58% 50%,#17728f,#0a2430 80%);color:#fff;box-shadow:inset 0 0 44px #37d2ff66,0 0 24px #37d2ff33}
+#fwd .tag,#rev .tag{letter-spacing:.16em}
+.actions{flex:0 0 auto;height:clamp(58px,12vh,92px);display:grid;grid-template-columns:2.1fr 1fr .78fr;gap:8px}
+.actions button{border-radius:16px;font-weight:800;border:1px solid var(--line);touch-action:none;transition:filter .08s,transform .06s}
+.actions button:active{filter:brightness(1.28);transform:translateY(1px)}
+#stop{background:linear-gradient(180deg,#4a171c,#260d11);border-color:#873137;color:#ffb3b3;font-size:clamp(17px,3.3vh,25px);letter-spacing:.18em;box-shadow:inset 0 1px 0 #ffffff12,0 8px 20px #0007}
+#stop:active{box-shadow:0 0 28px #ff4d4d55}
+#auto{background:linear-gradient(180deg,#10291c,#0a1911);border-color:#27603d;color:#8af3b7;font-size:clamp(10px,1.8vh,13px);letter-spacing:.08em}
+#auto.on{background:linear-gradient(180deg,#40280f,#211609);border-color:#855426;color:#ffc98c}
+#spdbtn{background:linear-gradient(180deg,#13222c,#0a141b);border-color:#24343f;color:#9fc3d6;font-size:clamp(9px,1.6vh,11px);letter-spacing:.05em;line-height:1.25}
+#spdbtn b{display:block;font-size:clamp(13px,2.5vh,17px);color:#eaf3f8;font-variant-numeric:tabular-nums}
+@media (max-height:430px){
+  .app{gap:5px;padding:calc(4px + env(safe-area-inset-top)) calc(7px + env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) calc(7px + env(safe-area-inset-left))}
+  header{height:34px}
+  .iconbtn{width:32px;height:32px;border-radius:10px;font-size:18px}
+  .brand{font-size:11px;letter-spacing:.14em}
+  .brand em{display:none}
+  .link{font-size:9px}
+  .dash,.speedrow{display:none}
+  main{gap:7px}
+  .rocker{gap:7px}
+  .actions{height:52px;grid-template-columns:2.1fr 1fr .8fr;gap:7px}
+  .pad{border-radius:16px}
+  .pad .tag{bottom:5px;font-size:8px;letter-spacing:.12em}
 }
+@media (max-height:285px){
+  .pad .tag{display:none}
+  .actions{height:46px}
+  #spdbtn b{display:inline;font-size:12px;margin-left:3px}
+}
+.sheet,.connect{position:fixed;inset:0;z-index:30;background:#05080b;display:flex;flex-direction:column;transform:translateY(102%);transition:transform .24s ease;touch-action:pan-y}
+.sheet.open,.connect.open{transform:none}
+.sheet-head,.connect-head{flex:0 0 auto;height:calc(52px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 14px 0;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);background:#08111a}
+.sheet-head h2,.connect-head h2{margin:0;font-size:12px;letter-spacing:.2em;font-weight:800;color:var(--fg)}
+.sheet-head .x,.connect-head .x{margin-left:auto;width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--dim);font-size:20px;line-height:1;padding:0}
+.sheet-body{flex:1 1 auto;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 12px calc(28px + env(safe-area-inset-bottom));touch-action:pan-y}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px 12px;margin-bottom:10px}
+.card h3{margin:2px 0 9px;font-size:10px;letter-spacing:.2em;color:var(--accent);font-weight:750}
+.ctl{display:block;margin:0 0 11px}
+.ctl:last-child{margin-bottom:0}
+.ctl .top{display:flex;align-items:baseline;gap:8px;margin-bottom:3px}
+.ctl .top span{font-size:11px;color:#c3d4df;letter-spacing:.03em}
+.ctl .top b{margin-left:auto;font-size:12px;color:var(--accent);font-variant-numeric:tabular-nums}
+.ctl input[type=range]{width:100%;height:28px;accent-color:var(--accent)}
+.row{display:flex;align-items:center;gap:10px;min-height:34px;font-size:11px;color:#c3d4df}
+.row+.row{border-top:1px solid #17232d}
+.row b{margin-left:auto;font-size:12px;font-weight:600;color:var(--fg);text-align:right;font-variant-numeric:tabular-nums}
+.row input[type=text],.row input[type=password]{margin-left:auto;width:58%;min-width:0;background:#08131b;border:1px solid var(--line);border-radius:8px;color:var(--fg);padding:7px 9px;font-size:12px;outline:none;touch-action:auto;user-select:text;-webkit-user-select:text}
+.tog{width:58px;height:30px;border-radius:9px;border:1px solid var(--line);background:#0a141b;color:var(--dim);font-size:10px;font-weight:750;letter-spacing:.08em}
+.tog.on{background:#123a28;border-color:#2a744a;color:#8af3b7}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+.sbtn{min-height:38px;border-radius:10px;border:1px solid var(--line);background:#0e1a23;color:#c3d4df;font-size:10px;font-weight:700;letter-spacing:.06em;padding:4px}
+.sbtn:active{filter:brightness(1.3)}
+.sbtn.green{border-color:#27603d;color:#8af3b7;background:#0b1d14}
+.sbtn.red{border-color:#7a2b30;color:#ff9b9b;background:#231013}
+.sbtn.blue{border-color:#1d5368;color:#80d9f5;background:#0a1c24}
+.note{font-size:10px;line-height:1.5;color:var(--dim);margin:8px 0 0}
+.bigbtn{display:block;width:100%;text-align:center;text-decoration:none;padding:12px;border-radius:11px;border:1px solid #1d5368;background:linear-gradient(#12303d,#0a1c24);color:#bfeeff;font-size:11px;font-weight:750;letter-spacing:.12em}
+.bigbtn:active{filter:brightness(1.3)}
+.hidden{display:none!important}
+.connect-head{height:calc(64px + env(safe-area-inset-top));justify-content:center}
+.connect-body{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center}
+.connect-body .logo{width:84px;height:84px;border-radius:20px}
+.connect-body h1{margin:0;font-size:17px;letter-spacing:.18em}
+.connect-body p{margin:0;font-size:11px;line-height:1.6;color:var(--dim);max-width:300px}
+.connect-body input{width:min(300px,84vw);background:#08131b;border:1px solid var(--line);border-radius:11px;color:var(--fg);padding:12px 14px;font-size:15px;text-align:center;outline:none;touch-action:auto;user-select:text;-webkit-user-select:text}
+.connect-body .go{width:min(300px,84vw);padding:13px;border-radius:11px;border:1px solid #27603d;background:linear-gradient(#123a28,#0a1c13);color:#8af3b7;font-size:12px;font-weight:800;letter-spacing:.14em}
+.connect-body .go:disabled{opacity:.5}
+#connectMsg{min-height:16px;font-size:10px;color:#ff9b9b}
+.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translate(-50%,20px);z-index:50;background:#0f2029;border:1px solid #2b586b;color:#d6f3ff;font-size:11px;padding:9px 15px;border-radius:10px;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+.toast.show{opacity:1;transform:translate(-50%,0)}
 </style></head><body>
-<header>
-  <a class="back" href="/" aria-label="back">&#8249;</a>
-  <div class="brand">MAZE<b>RUNNER</b><em>RC</em></div>
-  <div class="link"><span id="dot"></span><span id="linktxt">--</span></div>
-</header>
+<div class="app">
+  <header>
+    <a class="iconbtn" href="/" aria-label="back">&#8249;</a>
+    <div class="brand">MAZE<b>RUNNER</b><em>RC</em></div>
+    <div class="link"><span id="dot"></span><span id="linktxt">--</span></div>
+    <button class="iconbtn" id="gear" aria-label="settings">&#9881;</button>
+  </header>
 
-<div class="dash">
-  <div><span>FRONT</span><b id="h_front">--</b></div>
-  <div><span>LEFT</span><b id="h_left">--</b></div>
-  <div><span>RIGHT</span><b id="h_right">--</b></div>
-  <div><span>HEADING</span><b><span id="h_head">--</span><i>&#176;</i></b></div>
+  <div class="dash">
+    <div><span>FRONT</span><b id="h_front">--</b></div>
+    <div><span>LEFT</span><b id="h_left">--</b></div>
+    <div><span>RIGHT</span><b id="h_right">--</b></div>
+    <div><span>HEADING</span><b><span id="h_head">--</span><i>&#176;</i></b></div>
+  </div>
+
+  <div class="speedrow"><span>SPEED</span><input id="spd" type="range" min="60" max="255" value="130"><b id="spdv">130</b></div>
+
+  <main>
+    <section class="rocker v" aria-label="throttle">
+      <button class="pad" id="fwd" data-dir="fwd">
+        <svg viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></svg>
+        <span class="tag">FORWARD</span>
+      </button>
+      <button class="pad" id="rev" data-dir="rev">
+        <svg viewBox="0 0 24 24" style="transform:rotate(180deg)"><path d="M5 15l7-7 7 7"/></svg>
+        <span class="tag">REVERSE</span>
+      </button>
+    </section>
+    <section class="rocker h" aria-label="steering">
+      <button class="pad" id="left" data-dir="left">
+        <svg viewBox="0 0 24 24" style="transform:rotate(-90deg)"><path d="M5 15l7-7 7 7"/></svg>
+        <span class="tag">LEFT</span>
+      </button>
+      <button class="pad" id="right" data-dir="right">
+        <svg viewBox="0 0 24 24" style="transform:rotate(90deg)"><path d="M5 15l7-7 7 7"/></svg>
+        <span class="tag">RIGHT</span>
+      </button>
+    </section>
+  </main>
+
+  <div class="actions">
+    <button id="stop">STOP</button>
+    <button id="auto">AUTO</button>
+    <button id="spdbtn">SPD<b id="spdbtnv">130</b></button>
+  </div>
 </div>
 
-<div class="speed"><span>SPEED</span><input id="spd" type="range" min="60" max="255" value="130"><b id="spdv">130</b></div>
+<div class="sheet" id="sheet">
+  <div class="sheet-head"><h2>SETTINGS</h2><button class="x" id="sheetClose">&#215;</button></div>
+  <div class="sheet-body">
+    <div class="card">
+      <h3>CONNECTION</h3>
+      <div class="row"><span>Robot</span><b id="set_ip">--</b></div>
+      <div class="row"><span>WiFi</span><b id="set_ssid">--</b></div>
+      <div class="row"><span>Signal</span><b id="set_rssi">--</b></div>
+      <div class="row hidden" id="baseRow"><span>Address</span><input type="text" id="set_base" placeholder="192.168.4.1" autocapitalize="off" autocomplete="off" spellcheck="false"></div>
+      <div class="row"><span>Link</span><b id="set_link">--</b></div>
+    </div>
 
-<main>
-  <section class="rocker v" aria-label="throttle">
-    <button data-dir="fwd" class="fwd">
-      <svg viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></svg>
-      <span class="lbl">FORWARD</span>
-    </button>
-    <button data-dir="rev" class="rev">
-      <svg viewBox="0 0 24 24" class="dn"><path d="M5 15l7-7 7 7"/></svg>
-      <span class="lbl">REVERSE</span>
-    </button>
-  </section>
-  <section class="rocker h" aria-label="steering">
-    <button data-dir="left" class="left">
-      <svg viewBox="0 0 24 24" class="lf"><path d="M5 15l7-7 7 7"/></svg>
-      <span class="lbl">LEFT</span>
-    </button>
-    <button data-dir="right" class="right">
-      <svg viewBox="0 0 24 24" class="rt"><path d="M5 15l7-7 7 7"/></svg>
-      <span class="lbl">RIGHT</span>
-    </button>
-  </section>
-</main>
+    <div class="card">
+      <h3>DRIVE</h3>
+      <div id="driveCfg"></div>
+      <div class="row"><span>Direction</span><button class="tog" id="c_inv">--</button></div>
+      <div class="row"><span>Wheel test (tap)</span></div>
+      <div class="grid2">
+        <button class="sbtn blue" data-wheel="1">LEFT FWD</button>
+        <button class="sbtn blue" data-wheel="2">LEFT REV</button>
+        <button class="sbtn blue" data-wheel="3">RIGHT FWD</button>
+        <button class="sbtn blue" data-wheel="4">RIGHT REV</button>
+      </div>
+      <div class="note">The stick mixes throttle and steering, so holding forward and a turn together makes an arc.</div>
+    </div>
 
-<div class="actions">
-  <button id="stop" class="stop">STOP</button>
-  <button id="auto" class="auto">AUTO</button>
+    <div class="card">
+      <h3>AUTONOMY</h3>
+      <div id="autoCfg"></div>
+      <div class="grid2" style="margin-top:4px">
+        <button class="sbtn green" id="btnAutoTrim">AUTO TRIM</button>
+        <button class="sbtn blue" id="btnGyro">CAL GYRO</button>
+      </div>
+      <div class="note">Auto trim needs 1.2 m of clear floor. Gyro calibration needs the robot completely still.</div>
+    </div>
+
+    <div class="card webonly">
+      <h3>NETWORK</h3>
+      <div class="row"><span>SSID</span><input type="text" id="wifi_ssid" placeholder="WiFi name" autocapitalize="off" autocomplete="off" spellcheck="false"></div>
+      <div class="row"><span>Password</span><input type="password" id="wifi_pass" placeholder="WiFi password" autocomplete="off"></div>
+      <div class="grid2" style="margin-top:9px">
+        <button class="sbtn green" id="btnWifi">SAVE WIFI</button>
+        <button class="sbtn" id="btnRetry">RETRY WIFI</button>
+      </div>
+      <div class="note">The robot keeps its own fallback AP: MazeRunner / mazerunner123. OTA is at /update.</div>
+    </div>
+
+    <div class="card">
+      <h3>APP</h3>
+      <a class="bigbtn webonly" href="/app" download id="btnDownload">DOWNLOAD APP FILE</a>
+      <div class="grid2" style="margin-top:8px">
+        <button class="sbtn blue" id="btnFull">FULLSCREEN</button>
+        <button class="sbtn" id="btnHome">HOME SCREEN TIP</button>
+      </div>
+      <div class="note" id="appNote">Save the app file once, then open it any time without internet. It remembers the robot address and reconnects over WiFi.</div>
+    </div>
+
+    <div class="card">
+      <h3>ROBOT</h3>
+      <div class="row"><span>Uptime</span><b id="set_uptime">--</b></div>
+      <div class="row"><span>Heap</span><b id="set_heap">--</b></div>
+      <div class="row"><span>Reset</span><b id="set_reset">--</b></div>
+      <div class="grid2" style="margin-top:9px">
+        <button class="sbtn red" id="btnReboot">REBOOT</button>
+        <button class="sbtn red" id="btnFactory">RESET SETTINGS</button>
+      </div>
+      <div class="note">Settings are stored in the ESP32 and survive a reboot.</div>
+    </div>
+  </div>
 </div>
-<div class="hint" id="hint">HOLD THROTTLE + STEERING TOGETHER</div>
+
+<div class="connect" id="connect">
+  <div class="connect-head"><h2>CONNECT</h2><button class="x" id="connectClose">&#215;</button></div>
+  <div class="connect-body">
+    <svg class="logo" viewBox="0 0 192 192" xmlns="http://www.w3.org/2000/svg"><rect width="192" height="192" rx="42" fill="#0b151d"/><path d="M34 42h124v108H34z" fill="#0d1922" stroke="#37d2ff" stroke-width="8"/><path d="M34 76h44v-34M78 110h44V76M122 144h36v-34" fill="none" stroke="#1f6f8b" stroke-width="8"/><circle cx="56" cy="56" r="10" fill="#39e08a"/><path d="M58 132l18-30 14 18 12-24 20 36" fill="none" stroke="#eaf3f8" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h1>MAZERUNNER</h1>
+    <p>Enter the robot address shown on its screen or in your WiFi settings. Usually <b>192.168.4.1</b> on the robot's own AP, or the hotspot IP.</p>
+    <input type="text" id="addr" placeholder="192.168.4.1" autocapitalize="off" autocomplete="off" spellcheck="false" inputmode="url">
+    <button class="go" id="connectGo">CONNECT</button>
+    <span id="connectMsg"></span>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
 
 <script>
-const q=id=>document.getElementById(id);
-const dot=q('dot'),linktxt=q('linktxt');
-const touch=new Map();
-const keys=new Set();
-let speed=130,lastSend=0,keep=null,autoOn=false,speedTimer=null;
-const sendUrl=(u,beacon)=>{if(beacon&&navigator.sendBeacon)return navigator.sendBeacon(u);fetch(u,{cache:'no-store',keepalive:!!beacon}).catch(()=>{});};
+const $=id=>document.getElementById(id);
+const isFile=location.protocol==='file:';
+const DEFAULT_BASE="__BASE__";
+let BASE='';
+if(isFile){
+  BASE=lsGet('mr_base')||'';
+  if(!BASE&&DEFAULT_BASE&&DEFAULT_BASE.indexOf('__')!==0) BASE='http://'+DEFAULT_BASE;
+}
+const api=p=>BASE+p;
+function lsGet(k){try{return localStorage.getItem(k)||'';}catch(e){return '';}}
+function lsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
+const WHEEL_LABEL={fwd:'FORWARD',rev:'REVERSE',left:'LEFT',right:'RIGHT'};
+
+let cfg={},speed=130,autoOn=false,fails=0;
+let touch=new Map(),keys=new Set(),keep=null,lastSend=0,speedTimer=null,toastTimer=null;
+let connectBusy=false;
+
+/* ---------- tiny helpers ---------- */
+function toast(msg){
+  const t=$('toast');t.textContent=msg;t.classList.add('show');
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),1900);
+}
+function fmt(v,unit){return v==null?'--':(v+unit);}
+function pad2(n){return n<10?'0'+n:''+n;}
+function normalizeBase(v){
+  v=(v||'').trim().replace(/\/+$/,'');
+  if(!v)return '';
+  if(!/^https?:\/\//i.test(v))v='http://'+v;
+  return v;
+}
+async function probe(base){
+  const ctl=new AbortController();
+  const t=setTimeout(()=>ctl.abort(),1800);
+  try{
+    const r=await fetch(base+'/health',{cache:'no-store',signal:ctl.signal});
+    return r.ok;
+  }catch(e){return false;}finally{clearTimeout(t);}
+}
+function setLink(on,text){
+  $('dot').classList.toggle('on',!!on);
+  $('linktxt').textContent=text;
+  $('set_link').textContent=text;
+}
+
+/* ---------- connect (downloaded app mode) ---------- */
+async function autoConnect(){
+  if(!isFile){BASE='';return true;}
+  if(BASE && await probe(BASE)){hideConnect();return true;}
+  const tries=[BASE,'http://192.168.4.1','http://mazerunner.local'];
+  if(DEFAULT_BASE&&DEFAULT_BASE.indexOf('__')!==0)tries.unshift('http://'+DEFAULT_BASE);
+  $('connectMsg').textContent='searching for the robot...';
+  $('connect').classList.add('open');
+  for(const cand of [...new Set(tries.filter(Boolean))]){
+    if(await probe(normalizeBase(cand))){
+      BASE=normalizeBase(cand);lsSet('mr_base',BASE);
+      hideConnect();return true;
+    }
+  }
+  $('connectMsg').textContent='robot not found. Check that WiFi is on and try its IP.';
+  return false;
+}
+function hideConnect(){$('connect').classList.remove('open');}
+$('connectGo').onclick=async()=>{
+  if(connectBusy)return;connectBusy=true;
+  const btn=$('connectGo');btn.disabled=true;btn.textContent='CONNECTING...';
+  const cand=normalizeBase($('addr').value);
+  $('connectMsg').textContent='';
+  if(!cand){$('connectMsg').textContent='type an address first';}
+  else if(await probe(cand)){
+    BASE=cand;lsSet('mr_base',BASE);
+    hideConnect();toast('connected');poll();loadConfig();
+  }else{
+    $('connectMsg').textContent='no answer at '+cand;
+  }
+  btn.disabled=false;btn.textContent='CONNECT';connectBusy=false;
+};
+$('connectClose').onclick=()=>{$('connect').classList.remove('open');};
+
+/* ---------- driving ---------- */
 function vector(){
   let x=0,y=0;
   const dirs=new Set(touch.values());
@@ -2186,18 +2473,19 @@ function vector(){
   dirs.forEach(d=>{if(d==='left')x--;else if(d==='right')x++;else if(d==='fwd')y++;else if(d==='rev')y--;});
   return {x:Math.max(-1,Math.min(1,x)),y:Math.max(-1,Math.min(1,y))};
 }
-function sendRc(x,y,instant){
-  const now=Date.now(); if(!instant&&now-lastSend<55)return; lastSend=now;
-  sendUrl('/rc?x='+Math.round(x*100)+'&y='+Math.round(y*100)+'&s='+speed);
-}
 function paint(){
   const held=new Set(touch.values());
   keys.forEach(k=>held.add(k));
   document.querySelectorAll('[data-dir]').forEach(b=>b.classList.toggle('pressed',held.has(b.dataset.dir)));
-  q('hint').style.opacity=held.size?0:1;
+}
+function sendRc(x,y,instant){
+  const now=Date.now();
+  if(!instant&&now-lastSend<55)return;
+  lastSend=now;
+  fetch(api('/rc?x='+Math.round(x*100)+'&y='+Math.round(y*100)+'&s='+speed),{cache:'no-store',keepalive:true}).catch(()=>{});
 }
 function sync(instant){
-  const v=vector(); paint();
+  const v=vector();paint();
   sendRc(v.x,v.y,instant!==false);
   if(v.x||v.y){
     if(!keep)keep=setInterval(()=>{const w=vector();sendRc(w.x,w.y,true);},90);
@@ -2207,7 +2495,7 @@ function sync(instant){
 }
 function releaseAll(){
   touch.clear();keys.clear();paint();
-  if(keep){clearInterval(keep);keep=null;}
+  clearInterval(keep);keep=null;
   sendRc(0,0,true);
 }
 document.querySelectorAll('[data-dir]').forEach(b=>{
@@ -2215,15 +2503,14 @@ document.querySelectorAll('[data-dir]').forEach(b=>{
   b.addEventListener('pointerdown',e=>{
     e.preventDefault();
     if(touch.has(e.pointerId))return;
-    b.setPointerCapture(e.pointerId);
+    try{b.setPointerCapture(e.pointerId);}catch(_){}
     touch.set(e.pointerId,dir);
+    if(navigator.vibrate)navigator.vibrate(8);
     sync(true);
   });
   const up=e=>{
     if(!touch.has(e.pointerId))return;
-    e.preventDefault();
-    touch.delete(e.pointerId);
-    sync(true);
+    e.preventDefault();touch.delete(e.pointerId);sync(true);
   };
   ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>b.addEventListener(ev,up));
   b.addEventListener('contextmenu',e=>e.preventDefault());
@@ -2240,40 +2527,231 @@ window.addEventListener('keyup',e=>{
   if(!keyMap[k]||!keys.has(keyMap[k]))return;
   keys.delete(keyMap[k]);sync(true);
 });
-q('stop').addEventListener('pointerdown',e=>{
-  e.preventDefault();releaseAll();sendUrl('/auto?on=0');sendUrl('/drive?dir=S');
-  navigator.vibrate&&navigator.vibrate(35);
+
+$('stop').addEventListener('pointerdown',e=>{
+  e.preventDefault();releaseAll();
+  autoOn=false;
+  const ab=$('auto');ab.classList.remove('on');ab.textContent='AUTO';
+  fetch(api('/auto?on=0'),{cache:'no-store'}).catch(()=>{});
+  fetch(api('/drive?dir=S'),{cache:'no-store'}).catch(()=>{});
+  if(navigator.vibrate)navigator.vibrate(35);
+  toast('STOP');
 });
-q('auto').addEventListener('pointerdown',e=>{
-  e.preventDefault();releaseAll();sendUrl(autoOn?'/auto?on=0':'/auto?on=1');
-  navigator.vibrate&&navigator.vibrate(20);
+$('auto').addEventListener('pointerdown',e=>{
+  e.preventDefault();releaseAll();
+  autoOn=!autoOn;
+  const ab=$('auto');ab.classList.toggle('on',autoOn);ab.textContent=autoOn?'STOP AUTO':'AUTO';
+  fetch(api(autoOn?'/auto?on=1':'/auto?on=0'),{cache:'no-store'}).catch(()=>{});
+  if(navigator.vibrate)navigator.vibrate(18);
+  toast(autoOn?'auto started':'auto stopped');
 });
-const spd=q('spd'),spdv=q('spdv');
-spd.addEventListener('input',()=>{
-  speed=+spd.value;spdv.textContent=speed;
-  if(!autoOn&&!touch.size&&!keys.size){clearTimeout(speedTimer);speedTimer=setTimeout(()=>sendRc(0,0,true),160);}
+$('spdbtn').addEventListener('pointerdown',e=>{
+  e.preventDefault();releaseAll();
+  openSheet();setTimeout(()=>{const s=$('c_speed');if(s)s.scrollIntoView({block:'center'});},260);
 });
+
+/* speed */
+const spd=$('spd'),spdv=$('spdv'),spdbtnv=$('spdbtnv');
+function setSpeed(v,persist){
+  speed=Math.max(60,Math.min(255,Math.round(+v||130)));
+  spd.value=speed;spdv.textContent=speed;spdbtnv.textContent=speed;
+  if(persist){
+    clearTimeout(speedTimer);
+    speedTimer=setTimeout(()=>fetch(api('/config?speed='+speed),{cache:'no-store'}).catch(()=>{}),220);
+  }
+}
+spd.addEventListener('input',()=>setSpeed(spd.value,true));
+
+/* ---------- settings ---------- */
+const FIELDS=[
+  {sec:'driveCfg',k:'speed',label:'Max speed',min:60,max:255,step:1,unit:''},
+  {sec:'driveCfg',k:'steer',label:'Steering strength',min:20,max:100,step:1,unit:'%'},
+  {sec:'driveCfg',k:'ramp',label:'Acceleration',min:150,max:3000,step:50,unit:'/s'},
+  {sec:'driveCfg',k:'wdog',label:'Dead-man timeout',min:300,max:3000,step:100,unit:'ms'},
+  {sec:'driveCfg',k:'trim',label:'Trim',min:-20,max:20,step:.5,unit:'%'},
+  {sec:'autoCfg',k:'aspd',label:'Cruise power',min:70,max:200,step:1,unit:''},
+  {sec:'autoCfg',k:'abck',label:'Reverse power',min:70,max:200,step:1,unit:''},
+  {sec:'autoCfg',k:'atrn',label:'Turn power',min:60,max:160,step:1,unit:''},
+  {sec:'autoCfg',k:'astp',label:'Stop distance',min:5,max:40,step:.5,unit:'cm'},
+  {sec:'autoCfg',k:'asid',label:'Side room',min:30,max:300,step:5,unit:'mm'},
+  {sec:'autoCfg',k:'atdg',label:'Turn angle',min:45,max:180,step:1,unit:' deg'}
+];
+const fmtV=(f,v)=>{
+  if(v==null||isNaN(v))return '--';
+  const n=(f.step<1)?Number(v).toFixed(1):Math.round(v);
+  return n+f.unit;
+};
+FIELDS.forEach(f=>{
+  const wrap=document.createElement('label');
+  wrap.className='ctl';
+  wrap.innerHTML='<div class="top"><span>'+f.label+'</span><b id="v_'+f.k+'">--</b></div>'+
+    '<input type="range" id="c_'+f.k+'" min="'+f.min+'" max="'+f.max+'" step="'+f.step+'">';
+  $(f.sec).appendChild(wrap);
+  const input=wrap.querySelector('input');
+  let timer=null;
+  input.addEventListener('input',()=>{
+    $('v_'+f.k).textContent=fmtV(f,input.value);
+    if(f.k==='speed')setSpeed(input.value,false);
+    clearTimeout(timer);
+    timer=setTimeout(()=>{
+      fetch(api('/config?'+f.k+'='+input.value),{cache:'no-store'})
+        .then(r=>r.json()).then(j=>{cfg=j;}).catch(()=>{});
+    },180);
+  });
+});
+function fillConfig(j){
+  cfg=j||{};
+  FIELDS.forEach(f=>{
+    if(cfg[f.k]==null)return;
+    $('c_'+f.k).value=cfg[f.k];
+    $('v_'+f.k).textContent=fmtV(f,cfg[f.k]);
+  });
+  setSpeed(cfg.speed||130,false);
+  $('c_inv').textContent=cfg.inv?'ON':'OFF';
+  $('c_inv').classList.toggle('on',!!cfg.inv);
+  $('set_ip').textContent=cfg.ip||'--';
+  $('set_ssid').textContent=cfg.ssid||'--';
+  $('set_rssi').textContent=cfg.rssi?cfg.rssi+' dBm':'--';
+  $('set_uptime').textContent=fmtTime(cfg.uptime);
+  $('set_heap').textContent=cfg.heap?(Math.round(cfg.heap/1024)+' KB'):'--';
+  $('set_reset').textContent=cfg.reset||'--';
+  if(isFile){$('set_base').value=BASE.replace(/^https?:\/\//,'');}
+}
+function loadConfig(){
+  return fetch(api('/config'),{cache:'no-store'}).then(r=>r.json()).then(j=>{fillConfig(j);return j;}).catch(()=>null);
+}
+function openSheet(){
+  releaseAll();
+  $('sheet').classList.add('open');
+  if(isFile){$('baseRow').classList.remove('hidden');$('set_base').value=BASE.replace(/^https?:\/\//,'');}
+  loadConfig();
+}
+function closeSheet(){$('sheet').classList.remove('open');}
+$('gear').onclick=openSheet;
+$('sheetClose').onclick=closeSheet;
+
+$('set_base').addEventListener('change',async()=>{
+  const v=normalizeBase($('set_base').value);
+  if(!v)return;
+  $('set_base').value=v.replace(/^https?:\/\//,'');
+  if(await probe(v)){BASE=v;lsSet('mr_base',BASE);toast('robot address saved');loadConfig();}
+  else toast('no answer at '+v);
+});
+$('c_inv').onclick=()=>{
+  const next=cfg.inv?0:1;
+  fetch(api('/config?inv='+next),{cache:'no-store'}).then(r=>r.json()).then(j=>{fillConfig(j);toast('direction '+(j.inv?'on':'off'));}).catch(()=>{});
+};
+document.querySelectorAll('[data-wheel]').forEach(b=>{
+  b.addEventListener('click',()=>{fetch(api('/test?wheel='+b.dataset.wheel),{cache:'no-store'}).catch(()=>{});toast('wheel '+b.textContent);});
+});
+$('btnAutoTrim').onclick=()=>{
+  if(!confirm('Auto trim drives the robot forward in 5 short bursts. Need 1.2 m clear ahead. Continue?'))return;
+  toast('auto trim running...');
+  fetch(api('/trim?cal=1'),{cache:'no-store'}).catch(()=>{});
+};
+$('btnGyro').onclick=()=>{
+  if(!confirm('Keep the robot completely still during gyro calibration. Continue?'))return;
+  toast('calibrating gyro...');
+  fetch(api('/calibrate'),{cache:'no-store'}).catch(()=>{});
+};
+$('btnWifi').onclick=()=>{
+  const s=$('wifi_ssid').value.trim(),p=$('wifi_pass').value;
+  if(!s){toast('type the WiFi name');return;}
+  toast('saving WiFi...');
+  fetch(api('/wifi?ssid='+encodeURIComponent(s)+'&pass='+encodeURIComponent(p)),{cache:'no-store'}).catch(()=>{});
+};
+$('btnRetry').onclick=()=>{fetch(api('/wifi?retry=1'),{cache:'no-store'}).catch(()=>{});toast('retrying WiFi...');};
+$('btnFull').onclick=()=>{
+  const el=document.documentElement;
+  if(document.fullscreenElement)document.exitFullscreen&&document.exitFullscreen();
+  else if(el.requestFullscreen)el.requestFullscreen().catch(()=>toast('fullscreen not available'));
+  else toast('fullscreen not available');
+};
+$('btnHome').onclick=()=>toast('browser menu: Add to Home screen');
+$('btnReboot').onclick=()=>{
+  if(!confirm('Reboot the robot?'))return;
+  toast('rebooting...');
+  fetch(api('/reboot'),{cache:'no-store',keepalive:true}).catch(()=>{});
+};
+$('btnFactory').onclick=()=>{
+  if(!confirm('Reset every drive and auto setting to defaults?'))return;
+  fetch(api('/config?reset=1'),{cache:'no-store'}).then(r=>r.json()).then(j=>{fillConfig(j);toast('settings reset');}).catch(()=>{});
+};
+if(isFile){
+  document.querySelectorAll('.webonly').forEach(el=>el.classList.add('hidden'));
+  const back=document.querySelector('header a.back');if(back)back.classList.add('hidden');
+  $('btnDownload').classList.add('hidden');
+  $('appNote').textContent='This file is the app. It works offline and reconnects to the robot address saved above.';
+}
+
+/* ---------- telemetry ---------- */
+function fmtTime(s){
+  s=+s||0;
+  if(s<60)return s+'s';
+  if(s<3600)return Math.floor(s/60)+'m '+pad2(s%60)+'s';
+  return Math.floor(s/3600)+'h '+pad2(Math.floor(s/60)%60)+'m';
+}
+function paintSensors(j){
+  $('h_front').textContent=j.front>0?Math.round(j.front)+'cm':'--';
+  $('h_left').textContent=(j.left===65535||j.left==null)?'--':j.left+'mm';
+  $('h_right').textContent=(j.right===65535||j.right==null)?'--':j.right+'mm';
+  $('h_head').textContent=(j.heading>=0?'+':'')+Math.round(j.heading);
+  autoOn=!!j.auto;
+  const b=$('auto');b.classList.toggle('on',autoOn);b.textContent=autoOn?'STOP AUTO':'AUTO';
+  setLink(true,j.wifi_connected?('LINK '+j.rssi+'dBm'):('AP '+(j.ip||j.ap_ip||'')));
+  $('set_ip').textContent=j.ip||'--';
+  $('set_ssid').textContent=j.ssid||'--';
+  $('set_rssi').textContent=j.rssi?j.rssi+' dBm':'--';
+  $('set_uptime').textContent=fmtTime(j.uptime);
+  $('set_heap').textContent=j.heap?Math.round(j.heap/1024)+' KB':'--';
+  $('set_reset').textContent=j.reset||'--';
+}
+async function poll(){
+  if(!BASE&&isFile)return;
+  try{
+    const r=await fetch(api('/sensors'),{cache:'no-store'});
+    if(!r.ok)throw 0;
+    paintSensors(await r.json());
+    fails=0;
+  }catch(e){
+    if(++fails>=3)setLink(false,'OFFLINE');
+  }
+}
+setInterval(poll,500);
+
+/* ---------- boot ---------- */
+(async()=>{
+  const ok=await autoConnect();
+  if(!ok&&isFile)setLink(false,'OFFLINE');
+  poll();
+  if(!isFile||BASE)loadConfig();
+})();
 window.addEventListener('blur',releaseAll);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseAll();});
-window.addEventListener('pagehide',()=>sendUrl('/rc?x=0&y=0',true));
-
-async function poll(){
-  try{
-    const r=await fetch('/sensors',{cache:'no-store'});const j=await r.json();
-    dot.classList.add('on');
-    linktxt.textContent=j.wifi_connected?('LINK '+j.rssi+'dBm'):('AP '+j.ap_ip);
-    q('h_front').textContent=j.front>0?Math.round(j.front)+'cm':'--';
-    q('h_left').textContent=j.left===65535?'--':j.left+'mm';
-    q('h_right').textContent=j.right===65535?'--':j.right+'mm';
-    q('h_head').textContent=(j.heading>=0?'+':'')+Math.round(j.heading);
-    autoOn=j.auto;
-    const b=q('auto');b.classList.toggle('on',autoOn);b.textContent=autoOn?'STOP AUTO':'AUTO';
-  }catch(e){dot.classList.remove('on');linktxt.textContent='OFFLINE';}
-}
-setInterval(poll,400);poll();
+window.addEventListener('pagehide',()=>{
+  try{fetch(api('/rc?x=0&y=0'),{keepalive:true});}catch(e){}
+});
+document.addEventListener('pointerdown',function wake(){
+  if(navigator.wakeLock){navigator.wakeLock.request('screen').catch(()=>{});}
+  document.removeEventListener('pointerdown',wake);
+},{once:true});
 </script>
 </body></html>
 )RC";
+
+void corsHeaders() {
+  webServer.sendHeader("Access-Control-Allow-Origin", "*");
+  webServer.sendHeader("Access-Control-Allow-Methods", "GET,OPTIONS");
+  webServer.sendHeader("Access-Control-Allow-Headers", "*");
+  webServer.sendHeader("Access-Control-Allow-Private-Network", "true");
+}
+
+// The downloaded single-file app runs from file://, so its fetches are
+// cross-origin. Every JSON endpoint the app uses must carry CORS headers.
+void sendJsonCors(const String& body) {
+  corsHeaders();
+  webServer.send(200, "application/json", body);
+}
 
 void handleWebRoot() {
   webServer.send_P(200, "text/html", HTML_PAGE);
@@ -2281,6 +2759,61 @@ void handleWebRoot() {
 
 void handleWebRemote() {
   webServer.send_P(200, "text/html", HTML_REMOTE);
+}
+
+// Same page, but delivered as a download. The placeholder in the HTML is
+// replaced with the robot's current address so the saved file can reconnect
+// even when mDNS is unavailable.
+void handleWebApp() {
+  String page = FPSTR(HTML_REMOTE);
+  String host = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString()
+                                              : WiFi.softAPIP().toString();
+  page.replace("__BASE__", host);
+  corsHeaders();
+  webServer.sendHeader("Content-Disposition", "attachment; filename=mazerunner-app.html");
+  webServer.send(200, "text/html", page);
+}
+
+static const char MANIFEST_JSON[] PROGMEM = R"MF({
+  "name": "MazeRunner RC",
+  "short_name": "MazeRunner",
+  "description": "Drive and tune the MazeRunner over WiFi.",
+  "start_url": "/remote",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#05080b",
+  "theme_color": "#05080b",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+})MF";
+
+static const char ICON_SVG[] PROGMEM = R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
+<rect width="192" height="192" rx="42" fill="#05080b"/>
+<path d="M34 42h124v108H34z" fill="#0d1922" stroke="#37d2ff" stroke-width="8"/>
+<path d="M34 76h44v-34M78 110h44V76M122 144h36v-34" fill="none" stroke="#1f6f8b" stroke-width="8"/>
+<circle cx="56" cy="56" r="10" fill="#39e08a"/>
+<path d="M58 132l18-30 14 18 12-24 20 36" fill="none" stroke="#eaf3f8" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>)SVG";
+
+void handleWebManifest() {
+  corsHeaders();
+  webServer.send_P(200, "application/manifest+json", MANIFEST_JSON);
+}
+
+void handleWebIcon() {
+  webServer.sendHeader("Cache-Control", "public, max-age=86400");
+  webServer.send_P(200, "image/svg+xml", ICON_SVG);
+}
+
+void handleWebNotFound() {
+  if (webServer.method() == HTTP_OPTIONS) {
+    corsHeaders();
+    webServer.send(204, "text/plain", "");
+    return;
+  }
+  webServer.send(404, "text/plain", "not found");
 }
 
 void webBurst(const String& dir) {
@@ -2329,7 +2862,7 @@ void handleWebDrive() {
     currentPage = 0;
     webDriveApply();
   }
-  webServer.send(200, "application/json", "{\"ok\":true}");
+  sendJsonCors("{\"ok\":true}");
 }
 
 // /rc?x=-100..100&y=-100..100. y is throttle (up = forward), x is steering
@@ -2358,7 +2891,7 @@ void handleWebRc() {
     stopMotors();
   } else {
     int throttle = (int)lroundf(webSpeed * y / 100.0f);
-    int diff = (int)lroundf(webSpeed * 0.65f * x / 100.0f);
+    int diff = (int)lroundf(webSpeed * rcSteerPct / 100.0f * x / 100.0f);
     int left = constrain(throttle + diff, -255, 255);
     int right = constrain(throttle - diff, -255, 255);
     if (left == 0 && right == 0) {
@@ -2376,7 +2909,7 @@ void handleWebRc() {
       rcLast = millis();
     }
   }
-  webServer.send(200, "application/json", "{\"ok\":true}");
+  sendJsonCors("{\"ok\":true}");
 }
 
 void handleWebAuto() {
@@ -2394,7 +2927,7 @@ void handleWebAuto() {
     currentPage = 0;
     showWelcomePage();
   }
-  webServer.send(200, "application/json", "{\"ok\":true}");
+  sendJsonCors("{\"ok\":true}");
 }
 
 void handleWebInvert() {
@@ -2402,7 +2935,7 @@ void handleWebInvert() {
   else driveInvert = !driveInvert;
   saveDriveInvert();
   Serial.printf("drive invert: %s\n", driveInvert ? "on" : "off");
-  webServer.send(200, "application/json", "{\"ok\":true}");
+  sendJsonCors("{\"ok\":true}");
 }
 
 void handleWebWifi() {
@@ -2444,14 +2977,14 @@ void handleWebTest() {
     if (both == "f") startStraightTest(130, true);
     else if (both == "b") startStraightTest(130, false);
   }
-  webServer.send(200, "application/json", "{\"ok\":true}");
+  sendJsonCors("{\"ok\":true}");
 }
 
 void handleWebReboot() {
   rcActive = false;
   webHoldDir = 'S';
   stopMotors();
-  webServer.send(200, "application/json", "{\"reboot\":true}");
+  sendJsonCors("{\"reboot\":true}");
   delay(200);
   ESP.restart();
 }
@@ -2558,7 +3091,7 @@ String buildTelemetryJson() {
   j += "\"wheel_test\":" + String(wheelTestId) + ",";
   j += "\"straight\":" + String(straightTestActive ? "true" : "false") + ",";
   j += "\"ssid\":\"" + wifiSsid + "\",";
-  j += "\"ip\":\"" + botIP + "\",";
+  j += "\"ip\":\"" + String(WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : WiFi.softAPIP().toString()) + "\",";
   j += "\"ap_ip\":\"" + apIP + "\",";
   j += "\"rssi\":" + String(WiFi.RSSI()) + ",";
   j += "\"wifi_status\":" + String((int)WiFi.status()) + ",";
@@ -2571,7 +3104,7 @@ String buildTelemetryJson() {
 }
 
 void handleWebSensors() {
-  webServer.send(200, "application/json", buildTelemetryJson());
+  sendJsonCors(buildTelemetryJson());
 }
 
 void handleWebHealth() {
@@ -2588,7 +3121,67 @@ void handleWebHealth() {
   j += ",\"trim\":" + String((motorBalance - 1.0f) * 100.0f, 2);
   j += ",\"inv\":" + String(driveInvert ? "true" : "false");
   j += "}";
-  webServer.send(200, "application/json", j);
+  sendJsonCors(j);
+}
+
+// -------------------- App settings --------------------
+// One endpoint for every tunable. GET /config reads; supplying any of the
+// keys writes that value and saves the whole set. The remote app's settings
+// sheet drives this directly.
+String buildConfigJson() {
+  String j = "{";
+  j += "\"speed\":" + String(webSpeed) + ",";
+  j += "\"trim\":" + String((motorBalance - 1.0f) * 100.0f, 2) + ",";
+  j += "\"inv\":" + String(driveInvert ? "true" : "false") + ",";
+  j += "\"steer\":" + String(rcSteerPct) + ",";
+  j += "\"ramp\":" + String(rcRampPwmPerSec) + ",";
+  j += "\"wdog\":" + String(rcWatchdogMs) + ",";
+  j += "\"aspd\":" + String(autoSpeedPwm) + ",";
+  j += "\"abck\":" + String(autoBackPwm) + ",";
+  j += "\"atrn\":" + String(autoTurnPwm) + ",";
+  j += "\"astp\":" + String(autoFrontStopCm, 1) + ",";
+  j += "\"asid\":" + String(autoSideRoomMm) + ",";
+  j += "\"atdg\":" + String(autoTurnDeg, 1) + ",";
+  j += "\"ssid\":\"" + wifiSsid + "\",";
+  j += "\"ip\":\"" + (WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : WiFi.softAPIP().toString()) + "\",";
+  j += "\"ap_ip\":\"" + apIP + "\",";
+  j += "\"rssi\":" + String(WiFi.RSSI()) + ",";
+  j += "\"reset\":\"" + String(resetReasonName()) + "\",";
+  j += "\"heap\":" + String(ESP.getFreeHeap()) + ",";
+  j += "\"uptime\":" + String(millis() / 1000);
+  j += "}";
+  return j;
+}
+
+void handleWebConfig() {
+  bool changed = false;
+  if (webServer.hasArg("speed")) { webSpeed = constrain(webServer.arg("speed").toInt(), 0, 255); changed = true; }
+  if (webServer.hasArg("trim")) {
+    float pct = constrain(webServer.arg("trim").toFloat(), -30.0f, 30.0f);
+    motorBalance = constrain(1.0f + pct / 100.0f, 0.50f, 1.60f);
+    changed = true;
+  }
+  if (webServer.hasArg("inv")) { driveInvert = webServer.arg("inv") == "1"; changed = true; }
+  if (webServer.hasArg("steer")) { rcSteerPct = constrain(webServer.arg("steer").toInt(), 0, 100); changed = true; }
+  if (webServer.hasArg("ramp")) { rcRampPwmPerSec = constrain(webServer.arg("ramp").toInt(), 100, 4000); changed = true; }
+  if (webServer.hasArg("wdog")) { rcWatchdogMs = constrain(webServer.arg("wdog").toInt(), 300, 5000); changed = true; }
+  if (webServer.hasArg("aspd")) { autoSpeedPwm = constrain(webServer.arg("aspd").toInt(), 70, 200); changed = true; }
+  if (webServer.hasArg("abck")) { autoBackPwm = constrain(webServer.arg("abck").toInt(), 70, 200); changed = true; }
+  if (webServer.hasArg("atrn")) { autoTurnPwm = constrain(webServer.arg("atrn").toInt(), 60, 160); changed = true; }
+  if (webServer.hasArg("astp")) { autoFrontStopCm = constrain(webServer.arg("astp").toFloat(), 5.0f, 40.0f); changed = true; }
+  if (webServer.hasArg("asid")) { autoSideRoomMm = constrain(webServer.arg("asid").toInt(), 30, 300); changed = true; }
+  if (webServer.hasArg("atdg")) { autoTurnDeg = constrain(webServer.arg("atdg").toFloat(), 45.0f, 180.0f); changed = true; }
+  if (webServer.hasArg("reset")) { resetTuning(); changed = true; }
+  if (changed) saveTuning();
+  sendJsonCors(buildConfigJson());
+}
+
+void handleWebCalibrate() {
+  rcActive = false;
+  webHoldDir = 'S';
+  stopMotors();
+  calibrateGyroBias();
+  sendJsonCors("{\"ok\":true}");
 }
 
 void setupWeb() {
@@ -2608,6 +3201,12 @@ void setupWeb() {
   webServer.on("/health", handleWebHealth);
   webServer.on("/ask", handleWebAsk);
   webServer.on("/target", handleWebTarget);
+  webServer.on("/config", handleWebConfig);
+  webServer.on("/calibrate", handleWebCalibrate);
+  webServer.on("/app", handleWebApp);
+  webServer.on("/manifest.webmanifest", handleWebManifest);
+  webServer.on("/icon.svg", handleWebIcon);
+  webServer.onNotFound(handleWebNotFound);
   webServer.begin();
   Serial.println("web site up on port 80");
 }

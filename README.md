@@ -110,11 +110,15 @@ The robot always starts a fallback access point:
 
 It also joins the WiFi stored in NVS (or `include/wifi_config.h` on a fresh board) and retries in the background every 20 s. Open the page from a phone or laptop to drive with the on-screen buttons, start/stop autonomous mode, set the trim, and watch the live distance and heading values. The WiFi form on the page saves a new SSID/password to NVS, so no USB is needed to switch networks.
 
-For driving, open `http://<robot-ip>/remote` on a phone. It is a dedicated RC page with a two-thumb button layout: LEFT/RIGHT on one side and FORWARD/REVERSE on the other, so holding forward and a turn together makes an arc. WASD or the arrow keys work on a laptop. The buttons stream `GET /rc?x=-100..100&y=-100..100`; the firmware ramps the wheel PWM toward the target (~160 ms to full speed) for smoother starts and steering. If the packets stop for 800 ms (screen lock, WiFi drop, browser killed) the motors are cut automatically.
+For driving, open `http://<robot-ip>/remote` on a phone. It is a full-screen RC app: throttle stacked on one side, LEFT/RIGHT in one row on the other, with STOP, AUTO and SPEED across the bottom. Holding forward and a turn together makes an arc. WASD or the arrow keys work on a laptop. The buttons stream `GET /rc?x=-100..100&y=-100..100`; the firmware ramps the wheel PWM toward the target for smoother starts and steering. If the packets stop for the watchdog time (default 800 ms) the motors are cut automatically.
+
+The gear opens a settings sheet for every tunable: max speed, steering strength, acceleration, dead-man timeout, trim, direction, wheel tests, and the autonomous cruise/reverse/turn power, stop distance, side-room threshold and turn angle. Values are saved in NVS via `GET /config` and survive a reboot. Gyro calibration and auto-trim are there too.
+
+`GET /app` downloads the whole controller as one HTML file. Save it once on the phone and open it any time without internet; it tries the last address, `192.168.4.1`, and `mazerunner.local`, or you can type the robot IP. The JSON endpoints send CORS headers so the saved file can talk to the ESP32 from `file://`. Add the normal `/remote` page to the home screen from the browser menu if you want an icon; true PWA install needs HTTPS, which the ESP32 does not serve.
 
 The page also exposes every sensor separately for bench checks: front echo in microseconds and OK/OUT, left/right ToF in millimetres with timeout flags, IMU accel and gyro axes, yaw rate, gyro bias, wheel PWM, drive state, uptime and WiFi status. The **independent wheel tests** run one motor at a time for 0.9 s (left forward/reverse, right forward/reverse, both), and the OLED names the active test. `RETRY WIFI` and `REBOOT` are on the same page, so once this firmware is installed the robot does not need a USB cable for tuning.
 
-Raw JSON is at `http://<robot-ip>/sensors`; wheel tests are `GET /test?wheel=1..4` or `/test?both=f|b`.
+Raw JSON is at `http://<robot-ip>/sensors`; wheel tests are `GET /test?wheel=1..4` or `/test?both=f|b`. Live tuning is `GET /config` to read, and `GET /config?speed=130&steer=65&ramp=800&wdog=800&trim=0&inv=1&aspd=125&abck=110&atrn=90&astp=9&asid=55&atdg=88` to set and save; `GET /config?reset=1` restores defaults. `GET /calibrate` re-zeroes the gyro (keep the robot still).
 
 If the phone hotspot is hidden, the ESP32 scan cannot see its SSID. Unhide it in the phone's hotspot settings, or type the exact SSID/password into the WiFi form. The robot keeps the fallback AP up and retries every 20 s.
 
