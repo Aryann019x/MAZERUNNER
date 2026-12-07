@@ -145,6 +145,8 @@ WebServer webServer(80);
 int webSpeed = 130; // 0..255, manual drive speed
 char webHoldDir = 'S'; // F/B/L/R while a page button is held, S = stopped
 unsigned long webHoldLast = 0;
+bool rcActive = false; // analog /rc stream is driving the wheels
+unsigned long rcLast = 0; // last /rc packet, 800 ms watchdog
 bool otaReady = false;
 bool netServicesStarted = false;
 unsigned long wifiRetryAt = 0;
@@ -450,6 +452,13 @@ void loop() {
 
   prevBtn1 = btn1;
   prevBtn2 = btn2;
+
+  if (rcActive && millis() - rcLast > 800) {
+    // The remote page stopped sending (screen locked, WiFi drop, browser
+    // killed). Coasting for more than a moment is how robots hit walls.
+    rcActive = false;
+    stopMotors();
+  }
 
   if (webHoldDir != 'S') {
     webDriveApply();
@@ -1823,6 +1832,8 @@ h1{font-size:20px;letter-spacing:.22em;margin:0 0 4px}
 #status{font-size:12px;color:var(--dim);margin-bottom:14px}
 #dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff5252;margin-right:6px}
 #dot.on{background:var(--go);box-shadow:0 0 8px var(--go)}
+a.rcbtn{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 12px;padding:13px 16px;background:linear-gradient(100deg,#0e2531,#101a24);border:1px solid #24586e;border-radius:12px;color:var(--accent);font-weight:650;font-size:14px;letter-spacing:.06em;text-decoration:none}
+a.rcbtn span{font-size:11px;color:var(--dim);letter-spacing:.04em}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
 .k{color:var(--dim);font-size:11px;letter-spacing:.12em}
@@ -1849,6 +1860,7 @@ code{color:var(--accent)}
 </style></head><body>
 <h1>MAZERUNNER</h1>
 <div id="status"><span id="dot"></span><span id="link">connecting...</span></div>
+<a class="rcbtn" href="/remote">OPEN REMOTE &#9654;<span>thumbstick &#183; keyboard &#183; auto</span></a>
 
 <div class="grid">
   <div class="tile"><div class="k">FRONT</div><div><span class="v" id="front">--</span><span class="u"> cm</span></div></div>
@@ -2003,8 +2015,160 @@ setInterval(poll,300);poll();
 </script>
 </body></html>)HTML";
 
+// Phone-first remote: one analog thumbstick, arcade steering, big STOP. It
+// streams /rc packets several times a second, so the wheels follow the stick
+// instead of stepping through fixed turns. The firmware stops them 800 ms
+// after the last packet if the page vanishes.
+static const char HTML_REMOTE[] PROGMEM = R"RC(<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#070b0e">
+<title>MazeRunner RC</title>
+<style>
+:root{--bg:#070b0e;--panel:#111a21;--line:#22313c;--fg:#eaf3f8;--dim:#7e93a4;--accent:#37d2ff;--go:#39e08a;--stop:#ff4d4d}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;height:100dvh}
+body{margin:0;background:radial-gradient(circle at 50% 28%,#101b23 0,#070b0e 62%);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden;display:flex;flex-direction:column;padding:calc(8px + env(safe-area-inset-top)) 12px calc(10px + env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;gap:10px;height:34px;flex:0 0 auto}
+a.back{display:grid;place-items:center;width:32px;height:32px;border:1px solid var(--line);border-radius:9px;color:var(--dim);text-decoration:none;font-size:20px;line-height:1;background:var(--panel)}
+.title{font-size:14px;letter-spacing:.26em;font-weight:700;white-space:nowrap}
+.title span{color:var(--accent)}
+.link{margin-left:auto;font-size:10px;letter-spacing:.08em;color:var(--dim);text-align:right;line-height:1.3}
+#dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff5252;margin-right:5px;vertical-align:1px}
+#dot.on{background:var(--go);box-shadow:0 0 8px var(--go)}
+.hud{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin:8px 0 2px;flex:0 0 auto}
+.hud div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 8px;min-width:0;overflow:hidden}
+.hud span{display:block;font-size:9px;letter-spacing:.14em;color:var(--dim);white-space:nowrap}
+.hud b{font-size:15px;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
+main{flex:1;display:grid;place-items:center;min-height:0;padding:8px 0}
+.stick{position:relative;width:min(80vw,54vh);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 50% 44%,#16242e,#0a1118 72%);border:1px solid #24343f;box-shadow:inset 0 0 44px #000a,0 12px 34px #0009;touch-action:none}
+.stick:before,.stick:after{content:"";position:absolute;background:#1c2b35;pointer-events:none}
+.stick:before{left:50%;top:7%;bottom:7%;width:1px}
+.stick:after{top:50%;left:7%;right:7%;height:1px}
+.knob{position:absolute;left:50%;top:50%;width:32%;aspect-ratio:1;margin:-16% 0 0 -16%;border-radius:50%;background:radial-gradient(circle at 38% 30%,#506775,#1b2932 72%);border:1px solid #3a505e;box-shadow:0 7px 16px #000a,inset 0 1px 3px #ffffff22;display:grid;place-items:center;transition:transform .1s ease-out,box-shadow .15s;will-change:transform;pointer-events:none}
+.knob:after{content:"";width:28%;height:28%;border-radius:50%;background:#0a1015;border:1px solid #3d5563}
+.knob.on{transition:none;box-shadow:0 0 0 3px #37d2ff22,0 0 30px #37d2ff55,0 7px 16px #000a}
+.hint{position:absolute;left:0;right:0;bottom:14%;text-align:center;font-size:10px;letter-spacing:.18em;color:#5d7383;transition:opacity .2s;pointer-events:none}
+.speed{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:7px 12px;flex:0 0 auto;margin-top:4px}
+.speed span{font-size:10px;letter-spacing:.16em;color:var(--dim)}
+.speed b{width:36px;text-align:right;font-variant-numeric:tabular-nums;font-size:14px}
+input[type=range]{flex:1;accent-color:var(--accent);height:28px;background:transparent;margin:0}
+.bottom{display:grid;grid-template-columns:1.7fr 1fr;gap:8px;margin-top:8px;flex:0 0 auto}
+button{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--fg);font:650 13px system-ui,"Segoe UI",Roboto,sans-serif;letter-spacing:.05em;padding:15px 4px;touch-action:none;cursor:pointer}
+button:active{filter:brightness(1.4)}
+.stop{background:linear-gradient(#3a1416,#241013);border-color:#7a2b30;color:#ff9b9b;font-size:18px;letter-spacing:.16em}
+.auto{background:#0f231a;border-color:#245c3a;color:#7ef0ad;font-size:12px}
+.auto.on{background:#3a2410;border-color:#7a4b24;color:#ffc07e}
+</style></head><body>
+<header>
+  <a class="back" href="/" aria-label="back">&#8249;</a>
+  <div class="title">MAZE<span>RUNNER</span> RC</div>
+  <div class="link"><span id="dot"></span><span id="linktxt">--</span></div>
+</header>
+
+<div class="hud">
+  <div><span>FRONT</span><b id="h_front">--</b></div>
+  <div><span>LEFT</span><b id="h_left">--</b></div>
+  <div><span>RIGHT</span><b id="h_right">--</b></div>
+  <div><span>HEADING</span><b id="h_head">--</b></div>
+</div>
+
+<main>
+  <div id="stick" class="stick"><div id="knob" class="knob"></div><div id="hint" class="hint">PUSH TO DRIVE</div></div>
+</main>
+
+<div class="speed"><span>SPEED</span><input id="spd" type="range" min="60" max="255" value="130"><b id="spdv">130</b></div>
+
+<div class="bottom">
+  <button id="stop" class="stop">STOP</button>
+  <button id="auto" class="auto">AUTO</button>
+</div>
+
+<script>
+const q=id=>document.getElementById(id);
+const stick=q('stick'),knob=q('knob'),hint=q('hint'),dot=q('dot'),linktxt=q('linktxt');
+let speed=130,pointerId=null,g=null,lastSend=0,keys=new Set(),keyTimer=null,autoOn=false,speedTimer=null;
+const sendUrl=(u,beacon)=>{if(beacon&&navigator.sendBeacon)return navigator.sendBeacon(u);fetch(u,{cache:'no-store',keepalive:!!beacon}).catch(()=>{});};
+function sendRc(x,y,instant){
+  const now=Date.now(); if(!instant&&now-lastSend<55)return; lastSend=now;
+  sendUrl('/rc?x='+Math.round(x)+'&y='+Math.round(y)+'&s='+speed);
+}
+function centerKnob(){knob.style.transform='translate(0,0)';knob.classList.remove('on');hint.style.opacity=1;}
+function rcStop(){pointerId=null;g=null;centerKnob();sendRc(0,0,true);}
+function geom(){const r=stick.getBoundingClientRect();return {cx:r.left+r.width/2,cy:r.top+r.height/2,R:Math.min(r.width,r.height)*0.33};}
+function moveStick(e){
+  if(!g)return;
+  let dx=e.clientX-g.cx,dy=e.clientY-g.cy;const d=Math.hypot(dx,dy);
+  if(d>g.R){dx=dx/d*g.R;dy=dy/d*g.R;}
+  knob.style.transform='translate('+dx+'px,'+dy+'px)';knob.classList.add('on');hint.style.opacity=0;
+  let x=dx/g.R*100,y=-dy/g.R*100;
+  if(Math.abs(x)<7)x=0; if(Math.abs(y)<7)y=0;
+  sendRc(x,y,!(x||y));
+}
+stick.addEventListener('pointerdown',e=>{
+  if(pointerId!==null)return; e.preventDefault();
+  pointerId=e.pointerId; g=geom(); stick.setPointerCapture(pointerId); moveStick(e);
+});
+stick.addEventListener('pointermove',e=>{if(e.pointerId!==pointerId)return;e.preventDefault();moveStick(e);});
+['pointerup','pointercancel','lostpointercapture'].forEach(ev=>stick.addEventListener(ev,e=>{
+  if(e.pointerId!==pointerId)return; e.preventDefault(); rcStop();
+}));
+stick.addEventListener('contextmenu',e=>e.preventDefault());
+
+const keyMap={ArrowUp:[0,1],ArrowDown:[0,-1],ArrowLeft:[-1,0],ArrowRight:[1,0],w:[0,1],a:[-1,0],s:[0,-1],d:[1,0]};
+function keyVec(){let x=0,y=0;keys.forEach(k=>{const v=keyMap[k];if(v){x+=v[0];y+=v[1];}});return {x:Math.max(-1,Math.min(1,x)),y:Math.max(-1,Math.min(1,y))};}
+function keyDrive(){
+  const v=keyVec(); if(!v.x&&!v.y){if(keyTimer){clearInterval(keyTimer);keyTimer=null;}if(pointerId===null)rcStop();return;}
+  knob.style.transform='translate('+(v.x*28)+'px,'+(-v.y*28)+'px)';knob.classList.add('on');hint.style.opacity=0;
+  sendRc(v.x*100,v.y*100,false);
+  if(!keyTimer)keyTimer=setInterval(keyDrive,150);
+}
+window.addEventListener('keydown',e=>{
+  if(e.key===' '||e.key==='Escape'){e.preventDefault();rcStop();return;}
+  const k=e.key.length===1?e.key.toLowerCase():e.key;
+  if(!keyMap[k])return; e.preventDefault();
+  keys.add(k); keyDrive();
+});
+window.addEventListener('keyup',e=>{
+  const k=e.key.length===1?e.key.toLowerCase():e.key;
+  if(!keyMap[k])return; keys.delete(k); keyDrive();
+});
+q('stop').addEventListener('pointerdown',e=>{e.preventDefault();rcStop();sendUrl('/auto?on=0');sendUrl('/drive?dir=S');navigator.vibrate&&navigator.vibrate(35);});
+q('auto').addEventListener('pointerdown',e=>{
+  e.preventDefault();rcStop();sendUrl(autoOn?'/auto?on=0':'/auto?on=1');navigator.vibrate&&navigator.vibrate(20);
+});
+const spd=q('spd'),spdv=q('spdv');
+spd.addEventListener('input',()=>{
+  speed=+spd.value;spdv.textContent=speed;
+  if(!autoOn&&pointerId===null&&!keys.size){clearTimeout(speedTimer);speedTimer=setTimeout(()=>sendRc(0,0,true),180);}
+});
+window.addEventListener('blur',rcStop);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)rcStop();});
+window.addEventListener('pagehide',()=>sendUrl('/rc?x=0&y=0',true));
+
+async function poll(){
+  try{
+    const r=await fetch('/sensors',{cache:'no-store'});const j=await r.json();
+    dot.classList.add('on');
+    linktxt.textContent=j.wifi_connected?('LINK '+j.rssi+'dBm'):('AP '+j.ap_ip);
+    q('h_front').textContent=j.front>0?Math.round(j.front)+'cm':'--';
+    q('h_left').textContent=j.left===65535?'--':j.left+'mm';
+    q('h_right').textContent=j.right===65535?'--':j.right+'mm';
+    q('h_head').textContent=(j.heading>=0?'+':'')+Math.round(j.heading)+'\u00b0';
+    autoOn=j.auto;
+    const b=q('auto');b.classList.toggle('on',autoOn);b.textContent=autoOn?'STOP AUTO':'AUTO';
+  }catch(e){dot.classList.remove('on');linktxt.textContent='OFFLINE';}
+}
+setInterval(poll,400);poll();
+</script>
+</body></html>)RC";
+
 void handleWebRoot() {
   webServer.send_P(200, "text/html", HTML_PAGE);
+}
+
+void handleWebRemote() {
+  webServer.send_P(200, "text/html", HTML_REMOTE);
 }
 
 void webBurst(const String& dir) {
@@ -2035,6 +2199,7 @@ void webDriveApply() {
 }
 
 void handleWebDrive() {
+  rcActive = false;
   String d = webServer.arg("dir");
   if (!d.length()) d = "S";
   char c = toupper(d[0]);
@@ -2055,7 +2220,47 @@ void handleWebDrive() {
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
+// /rc?x=-100..100&y=-100..100. y is throttle (up = forward), x is steering
+// (right = positive). The two wheel speeds are mixed here so a diagonal stick
+// makes an arc, not a spin. Any /rc packet counts as a manual takeover and
+// halts autonomous mode. The 800 ms watchdog is in loop().
+void handleWebRc() {
+  int x = constrain(webServer.arg("x").toInt(), -100, 100);
+  int y = constrain(webServer.arg("y").toInt(), -100, 100);
+  if (webServer.hasArg("s")) webSpeed = constrain(webServer.arg("s").toInt(), 0, 255);
+
+  webHoldDir = 'S';
+  wheelTestId = 0;
+  straightTestActive = false;
+  if (currentPage == 3 && (x != 0 || y != 0)) {
+    // A real stick input is a manual takeover. A bare zero packet (page hidden,
+    // screen locked) is not, so an autonomous run can continue unattended.
+    autoState = AUTO_HALT;
+    currentPage = 0;
+  }
+
+  if (x == 0 && y == 0) {
+    rcActive = false;
+    stopMotors();
+  } else {
+    int throttle = (int)lroundf(webSpeed * y / 100.0f);
+    int diff = (int)lroundf(webSpeed * 0.65f * x / 100.0f);
+    int left = constrain(throttle + diff, -255, 255);
+    int right = constrain(throttle - diff, -255, 255);
+    if (left == 0 && right == 0) {
+      rcActive = false;
+      stopMotors();
+    } else {
+      rcActive = true;
+      rcLast = millis();
+      setWheels(left, right);
+    }
+  }
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
 void handleWebAuto() {
+  rcActive = false;
   bool on = webServer.arg("on") == "1";
   webHoldDir = 'S';
   wheelTestId = 0;
@@ -2106,6 +2311,7 @@ void handleWebWifi() {
 }
 
 void handleWebTest() {
+  rcActive = false;
   webHoldDir = 'S';
   wheelTestId = 0;
   straightTestActive = false;
@@ -2122,6 +2328,7 @@ void handleWebTest() {
 }
 
 void handleWebReboot() {
+  rcActive = false;
   webHoldDir = 'S';
   stopMotors();
   webServer.send(200, "application/json", "{\"reboot\":true}");
@@ -2266,8 +2473,10 @@ void handleWebHealth() {
 
 void setupWeb() {
   webServer.on("/", handleWebRoot);
+  webServer.on("/remote", handleWebRemote);
   webServer.on("/cmd", handleWebCmd);
   webServer.on("/drive", handleWebDrive);
+  webServer.on("/rc", handleWebRc);
   webServer.on("/auto", handleWebAuto);
   webServer.on("/invert", handleWebInvert);
   webServer.on("/wifi", handleWebWifi);
