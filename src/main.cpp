@@ -85,12 +85,21 @@ const int MOTOR_FWD2 = HIGH;
 const int MOTOR_REV1 = HIGH;
 const int MOTOR_REV2 = LOW;
 
-// Translation-only direction trim, saved in NVS. The spin directions are
-// calibrated separately, so this must not touch setSpinPins/setWheels.
+// Direction flag, saved in NVS. INV=1 matches this chassis' reversed motor
+// leads. All wheel commands (translation, pivots, RC mixing and gyro spins)
+// go through motorLevelForward(), so flipping this reverses the whole drive
+// consistently instead of leaving turns half-broken.
 bool driveInvert = false;
 
+// Maps a request for "physically forward" to the TB6612 levels. driveInvert
+// records the fact that this chassis' motor leads are reversed, so every
+// caller that knows which way it wants a wheel to turn goes through here.
+inline bool motorLevelForward(bool forward) {
+  return forward != driveInvert;
+}
+
 inline void setTranslateDir(bool forward) {
-  bool f = forward != driveInvert;
+  bool f = motorLevelForward(forward);
   digitalWrite(AIN1, f ? MOTOR_FWD1 : MOTOR_REV1);
   digitalWrite(AIN2, f ? MOTOR_FWD2 : MOTOR_REV2);
   digitalWrite(BIN1, f ? MOTOR_FWD1 : MOTOR_REV1);
@@ -667,18 +676,20 @@ void moveBackward(uint8_t left, uint8_t right) {
 
 void setSpinPins(bool ccw, uint8_t speed) {
   digitalWrite(STBY, HIGH);
+  bool fwd = motorLevelForward(true);
+  bool rev = motorLevelForward(false);
   if (ccw) {
-    // Nose left: right wheel (A) forward, left wheel (B) back.
-    digitalWrite(AIN1, MOTOR_FWD1);
-    digitalWrite(AIN2, MOTOR_FWD2);
-    digitalWrite(BIN1, MOTOR_REV1);
-    digitalWrite(BIN2, MOTOR_REV2);
+    // Nose left: right wheel (A) physically forward, left wheel (B) back.
+    digitalWrite(AIN1, fwd ? MOTOR_FWD1 : MOTOR_REV1);
+    digitalWrite(AIN2, fwd ? MOTOR_FWD2 : MOTOR_REV2);
+    digitalWrite(BIN1, rev ? MOTOR_FWD1 : MOTOR_REV1);
+    digitalWrite(BIN2, rev ? MOTOR_FWD2 : MOTOR_REV2);
   } else {
     // Nose right: right wheel (A) back, left wheel (B) forward.
-    digitalWrite(AIN1, MOTOR_REV1);
-    digitalWrite(AIN2, MOTOR_REV2);
-    digitalWrite(BIN1, MOTOR_FWD1);
-    digitalWrite(BIN2, MOTOR_FWD2);
+    digitalWrite(AIN1, rev ? MOTOR_FWD1 : MOTOR_REV1);
+    digitalWrite(AIN2, rev ? MOTOR_FWD2 : MOTOR_REV2);
+    digitalWrite(BIN1, fwd ? MOTOR_FWD1 : MOTOR_REV1);
+    digitalWrite(BIN2, fwd ? MOTOR_FWD2 : MOTOR_REV2);
   }
   ledcWrite(pwmChannelA, speed);
   ledcWrite(pwmChannelB, speed);
@@ -775,18 +786,21 @@ void stopMotors() {
   turnActive = false;
 }
 
-// Direct wheel speeds, negative = backwards. Used by the neural page where
-// the two sides move independently instead of the usual forward/turn calls.
-// A is the physical right motor and B is the left one.
+// Direct wheel speeds, negative = backwards. Used by the neural page, the RC
+// page and the pivot buttons. A is the physical right motor and B is the left
+// one. Positive means the wheel turns forward in the same sense as moveForward,
+// so this must apply driveInvert exactly like setTranslateDir does.
 void setWheels(int left, int right) {
   left = constrain(left, -255, 255);
   right = constrain(right, -255, 255);
   int l = (left >= 0) ? balancedLeft(left) : -balancedLeft(-left);
+  bool lFwd = motorLevelForward(left >= 0);
+  bool rFwd = motorLevelForward(right >= 0);
   digitalWrite(STBY, HIGH);
-  digitalWrite(AIN1, right >= 0 ? MOTOR_FWD1 : MOTOR_REV1);
-  digitalWrite(AIN2, right >= 0 ? MOTOR_FWD2 : MOTOR_REV2);
-  digitalWrite(BIN1, l >= 0 ? MOTOR_FWD1 : MOTOR_REV1);
-  digitalWrite(BIN2, l >= 0 ? MOTOR_FWD2 : MOTOR_REV2);
+  digitalWrite(AIN1, rFwd ? MOTOR_FWD1 : MOTOR_REV1);
+  digitalWrite(AIN2, rFwd ? MOTOR_FWD2 : MOTOR_REV2);
+  digitalWrite(BIN1, lFwd ? MOTOR_FWD1 : MOTOR_REV1);
+  digitalWrite(BIN2, lFwd ? MOTOR_FWD2 : MOTOR_REV2);
   ledcWrite(pwmChannelA, abs(right));
   ledcWrite(pwmChannelB, abs(l));
   pwmLeft = abs(l);
@@ -1052,10 +1066,10 @@ void startWheelTest(int id) {
   wheelTestHeading = pose.heading;
   const char *label = "?";
   switch (id) {
-    case 1: setWheels(-WHEEL_TEST_PWM, 0); label = "left fwd"; break;
-    case 2: setWheels(WHEEL_TEST_PWM, 0); label = "left rev"; break;
-    case 3: setWheels(0, -WHEEL_TEST_PWM); label = "right fwd"; break;
-    case 4: setWheels(0, WHEEL_TEST_PWM); label = "right rev"; break;
+    case 1: setWheels(WHEEL_TEST_PWM, 0); label = "left fwd"; break;
+    case 2: setWheels(-WHEEL_TEST_PWM, 0); label = "left rev"; break;
+    case 3: setWheels(0, WHEEL_TEST_PWM); label = "right fwd"; break;
+    case 4: setWheels(0, -WHEEL_TEST_PWM); label = "right rev"; break;
     default: wheelTestId = 0; return;
   }
   showWrapped("WHEEL TEST", String(id) + " " + label);
