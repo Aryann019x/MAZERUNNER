@@ -2066,79 +2066,111 @@ static const char HTML_REMOTE[] PROGMEM = R"RC(<!doctype html>
 <meta name="theme-color" content="#070b0e">
 <title>MazeRunner RC</title>
 <style>
-:root{--bg:#070b0e;--panel:#111a21;--line:#22313c;--fg:#eaf3f8;--dim:#7e93a4;--accent:#37d2ff;--go:#39e08a;--stop:#ff4d4d}
+:root{--bg:#070b0e;--panel:#0e161d;--line:#22313c;--fg:#eaf3f8;--dim:#7e93a4;--accent:#37d2ff;--go:#39e08a;--stop:#ff4d4d;--rev:#ffb454}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;height:100dvh}
-body{margin:0;background:radial-gradient(circle at 50% 30%,#101b23 0,#070b0e 65%);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden;display:flex;flex-direction:column;padding:calc(8px + env(safe-area-inset-top)) 12px calc(8px + env(safe-area-inset-bottom))}
+body{margin:0;background:radial-gradient(circle at 50% 24%,#101c25 0,#070b0e 66%);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden;display:flex;flex-direction:column;padding:calc(8px + env(safe-area-inset-top)) 12px calc(8px + env(safe-area-inset-bottom))}
 header{display:flex;align-items:center;gap:10px;height:32px;flex:0 0 auto}
 a.back{display:grid;place-items:center;width:30px;height:30px;border:1px solid var(--line);border-radius:9px;color:var(--dim);text-decoration:none;font-size:19px;line-height:1;background:var(--panel)}
-.title{font-size:13px;letter-spacing:.24em;font-weight:700;white-space:nowrap}
-.title span{color:var(--accent)}
-.link{margin-left:auto;font-size:10px;letter-spacing:.08em;color:var(--dim);text-align:right;line-height:1.25}
+.brand{font-size:13px;letter-spacing:.22em;font-weight:700;white-space:nowrap}
+.brand b{color:var(--accent);font-weight:700}
+.brand em{font-style:normal;color:var(--dim);font-size:10px;letter-spacing:.14em;margin-left:6px;border:1px solid var(--line);border-radius:5px;padding:2px 5px;vertical-align:1px}
+.link{margin-left:auto;font-size:10px;letter-spacing:.07em;color:var(--dim);text-align:right;line-height:1.2;white-space:nowrap}
 #dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff5252;margin-right:5px;vertical-align:1px}
 #dot.on{background:var(--go);box-shadow:0 0 8px var(--go)}
-.hud{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin:7px 0 2px;flex:0 0 auto}
-.hud div{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:5px 8px;min-width:0;overflow:hidden}
-.hud span{display:block;font-size:9px;letter-spacing:.13em;color:var(--dim);white-space:nowrap}
-.hud b{font-size:14px;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
-.deg{color:var(--dim);font-size:10px}
-.speed{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:5px 11px;flex:0 0 auto;margin:6px 0 2px}
+.dash{display:grid;grid-template-columns:repeat(4,1fr);background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:7px;flex:0 0 auto}
+.dash>div{padding:5px 10px;border-left:1px solid #1c2833;min-width:0}
+.dash>div:first-child{border-left:0}
+.dash span{display:block;font-size:8px;letter-spacing:.14em;color:var(--dim);white-space:nowrap}
+.dash b{font-size:14px;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
+.dash i{font-style:normal;font-size:9px;color:var(--dim);margin-left:1px}
+.speed{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:4px 11px;flex:0 0 auto;margin:6px 0 0}
 .speed span{font-size:9px;letter-spacing:.16em;color:var(--dim)}
 .speed b{width:34px;text-align:right;font-variant-numeric:tabular-nums;font-size:13px}
 input[type=range]{flex:1;accent-color:var(--accent);height:26px;background:transparent;margin:0}
-main{flex:1;display:grid;grid-template-columns:1fr minmax(92px,20vw) 1fr;gap:9px;min-height:0;padding:7px 0}
-.side{display:grid;grid-template-rows:1fr 1fr;gap:9px;min-height:0}
-.mid{display:grid;grid-template-rows:1.5fr 1fr;gap:9px;min-height:0}
-button{border:1px solid var(--line);border-radius:14px;background:linear-gradient(#17222b,#101820);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,sans-serif;touch-action:none;cursor:pointer;user-select:none;-webkit-user-select:none;padding:0}
-button:active{filter:brightness(1.35)}
-.pad{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:0;transition:box-shadow .08s,border-color .08s,background .08s}
-.pad .glyph{font-size:clamp(26px,7.5vh,54px);line-height:1}
-.pad .tag{font-size:9px;letter-spacing:.2em;color:var(--dim)}
-.pad.pressed{background:linear-gradient(#123242,#0c2029);border-color:#37d2ff;box-shadow:0 0 0 2px #37d2ff33,0 0 22px #37d2ff44;color:#dff7ff}
-.stop{background:linear-gradient(#3a1416,#241013);border-color:#7a2b30;color:#ff9b9b;font-size:clamp(17px,3.4vh,26px);font-weight:700;letter-spacing:.14em}
-.auto{background:#0f231a;border-color:#245c3a;color:#7ef0ad;font-size:clamp(11px,1.8vh,14px);font-weight:650;letter-spacing:.05em}
-.auto.on{background:#3a2410;border-color:#7a4b24;color:#ffc07e}
-.hint{text-align:center;font-size:9px;letter-spacing:.16em;color:#546a7a;flex:0 0 auto;padding-top:5px;transition:opacity .15s}
+main{flex:1;display:grid;grid-template-columns:1fr 1.3fr;gap:11px;min-height:0;padding:10px 0 9px}
+.rocker{position:relative;display:grid;min-height:0;border:1px solid #263843;border-radius:22px;overflow:hidden;background:#0b1319;box-shadow:inset 0 2px 14px #000a,0 12px 26px #0006}
+.rocker.v{grid-template-rows:1fr 1fr}
+.rocker.h{grid-template-columns:1fr 1fr}
+.rocker button{position:relative;border:0;border-radius:0;background:transparent;color:#cfe0ea;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:0;touch-action:none;cursor:pointer;transition:background .09s,box-shadow .09s,color .09s}
+.rocker.v button+button{border-top:1px solid #1d2a34}
+.rocker.h button+button{border-left:1px solid #1d2a34}
+.rocker svg{width:clamp(32px,6.8vh,54px);height:clamp(32px,6.8vh,54px);stroke:currentColor;stroke-width:2.3;fill:none;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 2px 6px #000a);transition:filter .09s,transform .09s}
+.rocker .lbl{font-size:10px;letter-spacing:.2em;color:var(--dim);transition:color .09s}
+.rocker .dn{transform:rotate(180deg)}
+.rocker .lf{transform:rotate(-90deg)}
+.rocker .rt{transform:rotate(90deg)}
+.rocker button:active{filter:brightness(1.3)}
+.rocker button.pressed{color:#fff;box-shadow:inset 0 0 34px #37d2ff55}
+.rocker button.pressed .lbl{color:#c9f3ff}
+.rocker button.pressed svg{transform:scale(1.08)}
+.rocker .fwd.pressed{background:radial-gradient(circle at 50% 42%,#174a31,#0b2118 78%);box-shadow:inset 0 0 34px #39e08a55}
+.rocker .rev.pressed{background:radial-gradient(circle at 50% 58%,#4a3417,#21180b 78%);box-shadow:inset 0 0 34px #ffb45455}
+.rocker .left.pressed{background:radial-gradient(circle at 42% 50%,#123b4c,#0b1e26 78%)}
+.rocker .right.pressed{background:radial-gradient(circle at 58% 50%,#123b4c,#0b1e26 78%)}
+.rocker .fwd.pressed .lbl{color:#a9f5c9}
+.rocker .rev.pressed .lbl{color:#ffd9a0}
+.actions{display:grid;grid-template-columns:2.2fr 1fr;gap:10px;flex:0 0 auto;height:clamp(56px,11.5vh,86px)}
+.actions button{border-radius:16px;border:1px solid var(--line);font-family:system-ui,"Segoe UI",Roboto,sans-serif;font-weight:700;touch-action:none;cursor:pointer;transition:filter .09s,box-shadow .09s}
+.actions button:active{filter:brightness(1.25);transform:translateY(1px)}
+.stop{background:linear-gradient(#41161a,#241013);border-color:#823035;color:#ffaaaa;font-size:clamp(18px,3.4vh,26px);letter-spacing:.2em;box-shadow:inset 0 1px 0 #ffffff12,0 8px 22px #0006}
+.stop:active{box-shadow:0 0 26px #ff4d4d44}
+.auto{background:linear-gradient(#102a1d,#0b1a13);border-color:#285f3d;color:#8af3b7;font-size:clamp(11px,1.9vh,14px);letter-spacing:.1em}
+.auto.on{background:linear-gradient(#3f2810,#22170a);border-color:#835428;color:#ffc98c}
+.hint{text-align:center;font-size:9px;letter-spacing:.15em;color:#546a7a;flex:0 0 auto;padding-top:6px;transition:opacity .15s}
 @media (orientation:landscape){
-  header{height:28px}
-  .hud{margin:4px 0 1px}
-  .hud div{padding:3px 8px}
-  .speed{margin:4px 0 0;padding:3px 11px}
-  main{padding:5px 0}
-  .hint{padding-top:2px}
+  header{height:26px}
+  .dash{margin-top:4px}
+  .dash>div{padding:3px 10px}
+  .speed{margin-top:4px;padding:2px 11px}
+  main{padding:7px 0}
+  .actions{height:clamp(50px,12vh,72px)}
+  .hint{padding-top:3px}
 }
 </style></head><body>
 <header>
   <a class="back" href="/" aria-label="back">&#8249;</a>
-  <div class="title">MAZE<span>RUNNER</span> RC</div>
+  <div class="brand">MAZE<b>RUNNER</b><em>RC</em></div>
   <div class="link"><span id="dot"></span><span id="linktxt">--</span></div>
 </header>
 
-<div class="hud">
+<div class="dash">
   <div><span>FRONT</span><b id="h_front">--</b></div>
   <div><span>LEFT</span><b id="h_left">--</b></div>
   <div><span>RIGHT</span><b id="h_right">--</b></div>
-  <div><span>HEADING</span><b><span id="h_head">--</span><span class="deg">&#176;</span></b></div>
+  <div><span>HEADING</span><b><span id="h_head">--</span><i>&#176;</i></b></div>
 </div>
 
 <div class="speed"><span>SPEED</span><input id="spd" type="range" min="60" max="255" value="130"><b id="spdv">130</b></div>
 
 <main>
-  <section class="side">
-    <button class="pad" data-dir="left"><span class="glyph">&#9664;</span><span class="tag">LEFT</span></button>
-    <button class="pad" data-dir="right"><span class="glyph">&#9654;</span><span class="tag">RIGHT</span></button>
+  <section class="rocker v" aria-label="throttle">
+    <button data-dir="fwd" class="fwd">
+      <svg viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></svg>
+      <span class="lbl">FORWARD</span>
+    </button>
+    <button data-dir="rev" class="rev">
+      <svg viewBox="0 0 24 24" class="dn"><path d="M5 15l7-7 7 7"/></svg>
+      <span class="lbl">REVERSE</span>
+    </button>
   </section>
-  <section class="mid">
-    <button id="stop" class="stop">STOP</button>
-    <button id="auto" class="auto">AUTO</button>
-  </section>
-  <section class="side">
-    <button class="pad" data-dir="fwd"><span class="glyph">&#9650;</span><span class="tag">FORWARD</span></button>
-    <button class="pad" data-dir="rev"><span class="glyph">&#9660;</span><span class="tag">REVERSE</span></button>
+  <section class="rocker h" aria-label="steering">
+    <button data-dir="left" class="left">
+      <svg viewBox="0 0 24 24" class="lf"><path d="M5 15l7-7 7 7"/></svg>
+      <span class="lbl">LEFT</span>
+    </button>
+    <button data-dir="right" class="right">
+      <svg viewBox="0 0 24 24" class="rt"><path d="M5 15l7-7 7 7"/></svg>
+      <span class="lbl">RIGHT</span>
+    </button>
   </section>
 </main>
 
-<div class="hint" id="hint">HOLD TWO BUTTONS AT ONCE TO ARC</div>
+<div class="actions">
+  <button id="stop" class="stop">STOP</button>
+  <button id="auto" class="auto">AUTO</button>
+</div>
+<div class="hint" id="hint">HOLD THROTTLE + STEERING TOGETHER</div>
 
 <script>
 const q=id=>document.getElementById(id);
