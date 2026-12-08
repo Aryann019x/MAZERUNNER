@@ -490,7 +490,7 @@ void loop() {
     // killed). Coasting for more than a moment is how robots hit walls.
     rcActive = false;
     rcTargetL = rcTargetR = rcOutL = rcOutR = 0;
-    stopMotors();
+    brakeMotors(40);
   } else if (rcActive) {
     rcApply();
   }
@@ -2146,9 +2146,10 @@ static const char HTML_REMOTE[] PROGMEM = R"RC(<!doctype html>
   --violet:#a99bff;--amber:#ffcf7a;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,sans-serif;user-select:none;-webkit-user-select:none}
 button,input{font-family:inherit}
-button{cursor:pointer;touch-action:none}
+button{cursor:pointer;touch-action:manipulation}
+.pad{touch-action:none}
 .app{position:fixed;inset:0;max-width:900px;margin:0 auto;display:flex;flex-direction:column;gap:8px;padding:calc(9px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(9px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));background:radial-gradient(120% 90% at 50% -12%,#132742 0,#0a1120 48%,#080d16 100%)}
 .app::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,var(--mint1),var(--sky1),var(--violet),var(--coral1));opacity:.85}
 header{flex:0 0 auto;height:40px;display:flex;align-items:center;gap:8px;min-width:0}
@@ -2172,11 +2173,24 @@ header{flex:0 0 auto;height:40px;display:flex;align-items:center;gap:8px;min-wid
 .speedrow{flex:0 0 auto;display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:2px 11px;height:36px}
 .speedrow span{font-size:9px;letter-spacing:.14em;color:var(--dim);white-space:nowrap}
 .speedrow b{width:32px;text-align:right;font-variant-numeric:tabular-nums;font-size:13px;color:var(--accent)}
-input[type=range]{flex:1;min-width:0;accent-color:var(--accent);height:26px;background:transparent;margin:0}
+.speedrow span{margin-right:auto}
+.stepper{display:flex;justify-content:flex-end;gap:8px}
+.stepper button,.speedrow button{min-width:44px;border:1px solid var(--line);border-radius:8px;background:#0a1421;color:var(--fg);font-size:17px;font-weight:700}
+.stepper button{min-height:40px}
+.speedrow button{min-height:28px}
 .stage{flex:1 1 0;min-height:0;display:flex;flex-direction:column;justify-content:center}
 main{width:100%;height:100%;max-width:640px;max-height:420px;min-height:0;display:grid;gap:10px;margin:0 auto}
 @media (orientation:landscape){main{grid-template-columns:1fr 1fr}}
 @media (orientation:portrait){main{grid-template-rows:1fr 1fr}}
+@media (orientation:landscape){
+  main{max-width:none;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  main .rocker.v{align-items:flex-start}
+  main .rocker.h{justify-content:flex-end}
+  main.swap .rocker.h{order:-1;justify-content:flex-start}
+  main.swap .rocker.v{align-items:flex-end}
+  main.lower .rocker.v{justify-content:flex-end}
+  main.lower .rocker.h{align-items:flex-end}
+}
 .rocker{display:grid;gap:8px;min-width:0;min-height:0;padding:6px;border:1px solid #1b2a3e;border-radius:24px;background:linear-gradient(180deg,#0d1624,#0a111d);box-shadow:inset 0 1px 0 #ffffff08,0 10px 24px #0004}
 .rocker.v{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:8px}
 .rocker.h{display:flex;justify-content:center;align-items:center;gap:8px}
@@ -2223,7 +2237,7 @@ main{width:100%;height:100%;max-width:640px;max-height:420px;min-height:0;displa
 .sheet-head,.connect-head{flex:0 0 auto;height:calc(52px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 14px 0;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);background:#0a1320}
 .sheet-head h2,.connect-head h2{margin:0;font-size:12px;letter-spacing:.2em;font-weight:800;color:var(--fg)}
 .sheet-head .x,.connect-head .x{margin-left:auto;width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--dim);font-size:20px;line-height:1;padding:0}
-.sheet-body{flex:1 1 auto;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 12px calc(28px + env(safe-area-inset-bottom));touch-action:pan-y}
+.sheet-body{flex:1 1 auto;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;padding:12px 12px calc(28px + env(safe-area-inset-bottom));touch-action:pan-y}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px 12px;margin-bottom:10px}
 .card h3{margin:2px 0 9px;font-size:10px;letter-spacing:.2em;color:var(--accent);font-weight:750}
 .ctl{display:block;margin:0 0 11px}
@@ -2231,7 +2245,6 @@ main{width:100%;height:100%;max-width:640px;max-height:420px;min-height:0;displa
 .ctl .top{display:flex;align-items:baseline;gap:8px;margin-bottom:3px}
 .ctl .top span{font-size:11px;color:#c9d9e9;letter-spacing:.03em}
 .ctl .top b{margin-left:auto;font-size:12px;color:var(--accent);font-variant-numeric:tabular-nums}
-.ctl input[type=range]{width:100%;height:28px;accent-color:var(--accent)}
 .row{display:flex;align-items:center;gap:10px;min-height:34px;font-size:11px;color:#c9d9e9}
 .row+.row{border-top:1px solid #172436}
 .row b{margin-left:auto;font-size:12px;font-weight:600;color:var(--fg);text-align:right;font-variant-numeric:tabular-nums}
@@ -2276,7 +2289,7 @@ main{width:100%;height:100%;max-width:640px;max-height:420px;min-height:0;displa
     <div><span>HEADING</span><b><span id="h_head">--</span><i>&#176;</i></b></div>
   </div>
 
-  <div class="speedrow"><span>SPEED</span><input id="spd" type="range" min="60" max="255" value="130"><b id="spdv">130</b></div>
+  <div class="speedrow"><span>SPEED</span><button id="speedDown" aria-label="Decrease speed">−</button><b id="spdv">130</b><button id="speedUp" aria-label="Increase speed">+</button></div>
 
   <div class="stage">
     <main>
@@ -2325,6 +2338,12 @@ main{width:100%;height:100%;max-width:640px;max-height:420px;min-height:0;displa
     <div class="card">
       <h3>DRIVE</h3>
       <div id="driveCfg"></div>
+      <div class="row"><span>Straight-line correction</span><b id="trimValue">--</b></div>
+      <div class="grid2">
+        <button class="sbtn blue" id="driftLeft">PULLS LEFT (+2%)</button>
+        <button class="sbtn blue" id="driftRight">PULLS RIGHT (−2%)</button>
+      </div>
+      <div class="note">Tap the direction it pulls, then drive straight to check.</div>
       <div class="row"><span>Direction</span><button class="tog" id="c_inv">--</button></div>
       <div class="row"><span>Wheel test (tap)</span></div>
       <div class="grid2">
@@ -2334,6 +2353,12 @@ main{width:100%;height:100%;max-width:640px;max-height:420px;min-height:0;displa
         <button class="sbtn blue" data-wheel="4">RIGHT REV</button>
       </div>
       <div class="note">The stick mixes throttle and steering, so holding forward and a turn together makes an arc.</div>
+    </div>
+
+    <div class="card">
+      <h3>LANDSCAPE BUTTONS</h3>
+      <label class="row"><span>Throttle side</span><select id="throttleSide"><option value="left">Left</option><option value="right">Right</option></select></label>
+      <label class="row"><span>Button height</span><select id="buttonHeight"><option value="middle">Middle</option><option value="lower">Lower</option></select></label>
     </div>
 
     <div class="card">
@@ -2444,7 +2469,7 @@ function setLink(on,text){
 function fitPads(){
   const main=document.querySelector('main');if(!main)return;
   const w=main.clientWidth,h=main.clientHeight;if(!w||!h)return;
-  const landscape=w>=h;
+  const landscape=matchMedia('(orientation: landscape)').matches;
   const mg=parseFloat(getComputedStyle(main).columnGap)||10;
   const panelW=landscape?(w-mg)/2:w;
   const panelH=landscape?h:(h-mg)/2;
@@ -2459,6 +2484,17 @@ function fitPads(){
 }
 let fitTimer=0;
 function queueFit(){clearTimeout(fitTimer);fitTimer=setTimeout(fitPads,60);}
+const throttleSide=$('throttleSide'), buttonHeight=$('buttonHeight');
+throttleSide.value=lsGet('mr_throttle_side')==='right'?'right':'left';
+buttonHeight.value=lsGet('mr_button_height')==='lower'?'lower':'middle';
+function applyLayout(){
+  const main=document.querySelector('main');
+  main.classList.toggle('swap',throttleSide.value==='right');
+  main.classList.toggle('lower',buttonHeight.value==='lower');
+}
+throttleSide.onchange=()=>{lsSet('mr_throttle_side',throttleSide.value);applyLayout();};
+buttonHeight.onchange=()=>{lsSet('mr_button_height',buttonHeight.value);applyLayout();};
+applyLayout();
 
 /* ---------- connect (downloaded app mode) ---------- */
 async function autoConnect(){
@@ -2507,11 +2543,15 @@ function paint(){
   keys.forEach(k=>held.add(k));
   document.querySelectorAll('[data-dir]').forEach(b=>b.classList.toggle('pressed',held.has(b.dataset.dir)));
 }
+const rcClient=String(Math.random()).slice(2);
+let rcSequence=0;
 function sendRc(x,y,instant){
   const now=Date.now();
   if(!instant&&now-lastSend<55)return;
   lastSend=now;
-  fetch(api('/rc?x='+Math.round(x*100)+'&y='+Math.round(y*100)+'&s='+speed),{cache:'no-store'}).catch(()=>{});
+  const command='/rc?x='+Math.round(x*100)+'&y='+Math.round(y*100)+'&s='+speed+
+    '&client='+rcClient+'&seq='+(++rcSequence);
+  fetch(api(command),{cache:'no-store',keepalive:!x&&!y}).catch(()=>{});
 }
 function sync(instant){
   const v=vector();paint();
@@ -2545,6 +2585,7 @@ document.querySelectorAll('[data-dir]').forEach(b=>{
 });
 const keyMap={ArrowUp:'fwd',w:'fwd',ArrowDown:'rev',s:'rev',ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right'};
 window.addEventListener('keydown',e=>{
+  if($('sheet').classList.contains('open'))return;
   if(e.key===' '||e.key==='Escape'){e.preventDefault();releaseAll();return;}
   const k=e.key.length===1?e.key.toLowerCase():e.key;
   if(!keyMap[k]||keys.has(keyMap[k]))return;
@@ -2579,16 +2620,17 @@ $('spdbtn').addEventListener('pointerdown',e=>{
 });
 
 /* speed */
-const spd=$('spd'),spdv=$('spdv'),spdbtnv=$('spdbtnv');
+const spdv=$('spdv'),spdbtnv=$('spdbtnv');
 function setSpeed(v,persist){
   speed=Math.max(60,Math.min(255,Math.round(+v||130)));
-  spd.value=speed;spdv.textContent=speed;spdbtnv.textContent=speed;
+  spdv.textContent=speed;spdbtnv.textContent=speed;
   if(persist){
     clearTimeout(speedTimer);
     speedTimer=setTimeout(()=>fetch(api('/config?speed='+speed),{cache:'no-store'}).catch(()=>{}),220);
   }
 }
-spd.addEventListener('input',()=>setSpeed(spd.value,true));
+$('speedDown').onclick=()=>setSpeed(speed-5,true);
+$('speedUp').onclick=()=>setSpeed(speed+5,true);
 
 /* ---------- settings ---------- */
 const FIELDS=[
@@ -2596,7 +2638,6 @@ const FIELDS=[
   {sec:'driveCfg',k:'steer',label:'Steering strength',min:20,max:100,step:1,unit:'%'},
   {sec:'driveCfg',k:'ramp',label:'Acceleration',min:150,max:3000,step:50,unit:'/s'},
   {sec:'driveCfg',k:'wdog',label:'Dead-man timeout',min:300,max:3000,step:100,unit:'ms'},
-  {sec:'driveCfg',k:'trim',label:'Trim',min:-20,max:20,step:.5,unit:'%'},
   {sec:'autoCfg',k:'aspd',label:'Cruise power',min:70,max:200,step:1,unit:''},
   {sec:'autoCfg',k:'abck',label:'Reverse power',min:70,max:200,step:1,unit:''},
   {sec:'autoCfg',k:'atrn',label:'Turn power',min:60,max:160,step:1,unit:''},
@@ -2610,13 +2651,23 @@ const fmtV=(f,v)=>{
   return n+f.unit;
 };
 FIELDS.forEach(f=>{
-  const wrap=document.createElement('label');
+  const wrap=document.createElement('div');
   wrap.className='ctl';
   wrap.innerHTML='<div class="top"><span>'+f.label+'</span><b id="v_'+f.k+'">--</b></div>'+
-    '<input type="range" id="c_'+f.k+'" min="'+f.min+'" max="'+f.max+'" step="'+f.step+'">';
+    '<input hidden type="range" id="c_'+f.k+'" min="'+f.min+'" max="'+f.max+'" step="'+f.step+'">'+
+    '<div class="stepper"><button aria-label="Decrease '+f.label+'">−</button>'+
+    '<button aria-label="Increase '+f.label+'">+</button></div>';
   $(f.sec).appendChild(wrap);
   const input=wrap.querySelector('input');
   let timer=null;
+  const increment=f.k==='speed'?5:f.step;
+  wrap.querySelectorAll('button').forEach((button,index)=>{
+    button.onclick=()=>{
+      if(cfg[f.k]==null)return;
+      input.value=Number(input.value)+(index?increment:-increment);
+      input.dispatchEvent(new Event('input'));
+    };
+  });
   input.addEventListener('input',()=>{
     $('v_'+f.k).textContent=fmtV(f,input.value);
     if(f.k==='speed')setSpeed(input.value,false);
@@ -2629,6 +2680,7 @@ FIELDS.forEach(f=>{
 });
 function fillConfig(j){
   cfg=j||{};
+  $('trimValue').textContent=cfg.trim==null?'--':Number(cfg.trim).toFixed(1)+'%';
   FIELDS.forEach(f=>{
     if(cfg[f.k]==null)return;
     $('c_'+f.k).value=cfg[f.k];
@@ -2648,13 +2700,29 @@ function fillConfig(j){
 function loadConfig(){
   return fetch(api('/config'),{cache:'no-store'}).then(r=>r.json()).then(j=>{fillConfig(j);return j;}).catch(()=>null);
 }
+const driftButtons=[$('driftLeft'),$('driftRight')];
+async function correctDrift(step){
+  driftButtons.forEach(button=>{button.disabled=true;});
+  try{
+    const response=await fetch(api('/trim?step='+step),{cache:'no-store'});
+    if(!response.ok||!await loadConfig())throw new Error('trim unavailable');
+    toast('Correction saved');
+  }catch(e){toast('Could not confirm correction');}
+  finally{driftButtons.forEach(button=>{button.disabled=false;});}
+}
+driftButtons[0].onclick=()=>correctDrift(2);
+driftButtons[1].onclick=()=>correctDrift(-2);
 function openSheet(){
   releaseAll();
+  document.querySelector('.app').inert=true;
   $('sheet').classList.add('open');
   if(isFile){$('baseRow').classList.remove('hidden');$('set_base').value=BASE.replace(/^https?:\/\//,'');}
   loadConfig();
 }
-function closeSheet(){$('sheet').classList.remove('open');}
+function closeSheet(){
+  $('sheet').classList.remove('open');
+  document.querySelector('.app').inert=false;
+}
 $('gear').onclick=openSheet;
 $('sheetClose').onclick=closeSheet;
 
@@ -2900,12 +2968,43 @@ void handleWebDrive() {
 
 // /rc?x=-100..100&y=-100..100. y is throttle (up = forward), x is steering
 // (right = positive). The two wheel speeds are mixed here so holding forward
-// and a turn together makes an arc, not a spin. Any /rc packet counts as a
-// manual takeover and halts autonomous mode. The 800 ms watchdog is in loop();
+// and a turn together makes an arc. Nonzero input takes over from auto.
+// The watchdog is in loop();
 // loop() also ramps the mixed targets into the actual PWM.
 void handleWebRc() {
+  // Requests can arrive out of order. A delayed hold packet must not undo
+  // a newer release. Track the last sequence for each recent remote page.
+  struct RcSender { String id; unsigned long sequence; };
+  static RcSender senders[4];
+  static unsigned int nextSender = 0;
+  const String client = webServer.arg("client");
+  if (client.length() && client.length() <= 20 && webServer.hasArg("seq")) {
+    RcSender *sender = nullptr;
+    for (auto &entry : senders) {
+      if (entry.id == client) {
+        sender = &entry;
+        break;
+      }
+    }
+    if (!sender) {
+      sender = &senders[nextSender];
+      nextSender = (nextSender + 1) % 4;
+      sender->id = client;
+      sender->sequence = 0;
+    }
+    const unsigned long sequence = strtoul(webServer.arg("seq").c_str(), nullptr, 10);
+    if (sequence <= sender->sequence) {
+      sendJsonCors("{\"ok\":true}");
+      return;
+    }
+    sender->sequence = sequence;
+  }
   int x = constrain(webServer.arg("x").toInt(), -100, 100);
   int y = constrain(webServer.arg("y").toInt(), -100, 100);
+  if (x == 0 && y == 0 && !rcActive) {
+    sendJsonCors("{\"ok\":true}");
+    return;
+  }
   if (webServer.hasArg("s")) webSpeed = constrain(webServer.arg("s").toInt(), 0, 255);
 
   webHoldDir = 'S';
@@ -2921,7 +3020,7 @@ void handleWebRc() {
   if (x == 0 && y == 0) {
     rcActive = false;
     rcTargetL = rcTargetR = rcOutL = rcOutR = 0;
-    stopMotors();
+    brakeMotors(40);
   } else {
     int throttle = (int)lroundf(webSpeed * y / 100.0f);
     int diff = (int)lroundf(webSpeed * rcSteerPct / 100.0f * x / 100.0f);
@@ -2930,7 +3029,7 @@ void handleWebRc() {
     if (left == 0 && right == 0) {
       rcActive = false;
       rcTargetL = rcTargetR = rcOutL = rcOutR = 0;
-      stopMotors();
+      brakeMotors(40);
     } else {
       if (!rcActive) {
         rcOutL = rcOutR = 0;
