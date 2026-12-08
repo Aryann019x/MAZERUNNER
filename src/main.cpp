@@ -2404,7 +2404,7 @@ if(isFile){
   BASE=lsGet('mr_base')||'';
   if(!BASE&&DEFAULT_BASE&&DEFAULT_BASE.indexOf('__')!==0) BASE='http://'+DEFAULT_BASE;
 }
-const api=p=>BASE+p;
+const api=p=>isFile?BASE+p:p;
 function lsGet(k){try{return localStorage.getItem(k)||'';}catch(e){return '';}}
 function lsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
 const WHEEL_LABEL={fwd:'FORWARD',rev:'REVERSE',left:'LEFT',right:'RIGHT'};
@@ -2511,13 +2511,13 @@ function sendRc(x,y,instant){
   const now=Date.now();
   if(!instant&&now-lastSend<55)return;
   lastSend=now;
-  fetch(api('/rc?x='+Math.round(x*100)+'&y='+Math.round(y*100)+'&s='+speed),{cache:'no-store',keepalive:true}).catch(()=>{});
+  fetch(api('/rc?x='+Math.round(x*100)+'&y='+Math.round(y*100)+'&s='+speed),{cache:'no-store'}).catch(()=>{});
 }
 function sync(instant){
   const v=vector();paint();
   sendRc(v.x,v.y,instant!==false);
   if(v.x||v.y){
-    if(!keep)keep=setInterval(()=>{const w=vector();sendRc(w.x,w.y,true);},90);
+    if(!keep)keep=setInterval(()=>{const w=vector();sendRc(w.x,w.y,true);},70);
   }else{
     clearInterval(keep);keep=null;
   }
@@ -2534,7 +2534,6 @@ document.querySelectorAll('[data-dir]').forEach(b=>{
     if(touch.has(e.pointerId))return;
     try{b.setPointerCapture(e.pointerId);}catch(_){}
     touch.set(e.pointerId,dir);
-    if(navigator.vibrate)navigator.vibrate(8);
     sync(true);
   });
   const up=e=>{
@@ -2737,6 +2736,7 @@ function paintSensors(j){
 }
 async function poll(){
   if(!BASE&&isFile)return;
+  if(touch.size||keys.size)return; // keep the control channel free while driving
   try{
     const r=await fetch(api('/sensors'),{cache:'no-store'});
     if(!r.ok)throw 0;
